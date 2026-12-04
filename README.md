@@ -106,6 +106,7 @@ rent-receip new \
 | `history [--tenant <alias>]` | List issued receipts |
 | `reprint <number> [-o <path>]` | Write an issued receipt's PDF again |
 | `show` | Print the database path and settings |
+| `serve [--port 8080]` | Run the local REST API |
 
 Run any command with `--help` for every flag. Values are resolved in this order:
 **command-line flag → tenant profile → settings default**.
@@ -129,6 +130,39 @@ Useful `new` flags:
 
 `--amount` is accepted as an alias for `--rent`.
 
+## REST API
+
+`rent-receip serve` starts a JSON API on `http://127.0.0.1:8080` over the same
+database, so the CLI keeps working alongside it.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Liveness and version |
+| `GET`, `PUT` | `/api/settings` | Lessor settings (`GET` is 404 until configured) |
+| `GET`, `POST` | `/api/tenants` | List / create tenants |
+| `GET`, `PUT`, `DELETE` | `/api/tenants/{id}` | Read / replace / delete a tenant |
+| `GET`, `POST` | `/api/receipts` | List (`?tenant_id=`) / issue receipts |
+| `POST` | `/api/receipts/preview` | Render a PDF without recording it |
+| `GET` | `/api/receipts/{id}` | One receipt |
+| `GET` | `/api/receipts/{id}/pdf` | The stored PDF |
+
+```bash
+curl -X POST localhost:8080/api/receipts \
+  -H 'content-type: application/json' \
+  -d '{"tenant_id": 1, "period": "2026-12"}'
+```
+
+Issue requests accept the same overrides as the CLI (`lessee`, `rent`,
+`charges`, `period_start`, `date`, `payment_method`, …), plus `number` and
+`force`. On `PUT /api/tenants/{id}`, `null` for `rent`, `charges`, `energy` or
+`property_address` falls back to the settings. Errors are returned as
+`{"error": "..."}` with status 404, 409 (duplicate, not configured) or 422
+(invalid data).
+
+The API has no authentication, so it only listens on the loopback interface
+and rejects requests whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`
+(protection against DNS rebinding from web pages).
+
 ## Data storage
 
 Settings, tenants and issued receipts (including their PDFs) are kept in a
@@ -149,6 +183,7 @@ counter. The file is no longer used afterwards; change settings with
 - `src/settings.rs` defines the lessor settings and file locations.
 - `src/store/` is the SQLite layer (settings, tenants, receipts), with schema
   migrations in `src/store/migrations/`.
+- `src/api/` is the axum REST API.
 - `src/issue.rs` merges settings, a tenant profile and per-run overrides into a
   receipt.
 - `src/receipt.rs` holds the data model, French amount-to-words conversion and

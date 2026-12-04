@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use chrono::Local;
 use clap::Parser;
-use rent_receip::issue::{Overrides, build_receipt};
-use rent_receip::render::{Renderer, TypstRenderer};
+use rent_receip::api::{self, AppState};
+use rent_receip::issue::{self, IssueRequest, Overrides};
+use rent_receip::render::TypstRenderer;
 use rent_receip::settings::{self, Settings};
 use rent_receip::store::{Store, Tenant, TenantData};
 
@@ -30,7 +31,21 @@ fn run() -> Result<()> {
         Command::History { tenant } => history(&store, tenant.as_deref()),
         Command::Reprint { number, out } => reprint(&store, &number, out),
         Command::Show => show(&store),
+        Command::Serve { port } => serve(store, port),
     }
+}
+
+fn today() -> String {
+    Local::now().format("%d/%m/%Y").to_string()
+}
+
+fn serve(store: Store, port: u16) -> Result<()> {
+    let state = AppState::new(store, TypstRenderer::new());
+    // Loopback only: the API has no authentication.
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    tokio::runtime::Runtime::new()
+        .context("cannot start the async runtime")?
+        .block_on(api::serve(state, addr))
 }
 
 /// Opens the database, importing a pre-0.2 `config.toml` the first time.
@@ -79,7 +94,7 @@ fn init(store: &Store, force: bool) -> Result<()> {
 }
 
 fn new_receipt(store: &mut Store, args: NewArgs) -> Result<()> {
-    let settings = require_settings(store)?;
+    require_settings(store)?;
     let mut tenant = args
         .tenant
         .as_deref()
@@ -119,30 +134,14 @@ fn new_receipt(store: &mut Store, args: NewArgs) -> Result<()> {
         tenant = Some(created);
     }
 
-    let today = Local::now().format("%d/%m/%Y").to_string();
-    let draft = build_receipt(&settings, tenant.as_ref(), &args.period, overrides, &today)?;
-
-    if let Some(tenant) = &tenant
-        && !args.force
-        && let Some(existing) = store.receipt_for_period(tenant.id, &draft.period)?
-    {
-        bail!(
-            "{} already issued to `{}` for {} — pass --force to issue another, \
-             or `rent-receip reprint {}` to get the PDF again",
-            existing.receipt.number,
-            tenant.data.alias,
-            draft.period,
-            existing.receipt.number,
-        );
-    }
-
-    let renderer = TypstRenderer::new();
-    let stored = store.issue_receipt(
-        draft,
-        tenant.as_ref().map(|t| t.id),
-        args.number.as_deref(),
-        |receipt| renderer.render(receipt),
-    )?;
+    let request = IssueRequest {
+        tenant_id: tenant.map(|t| t.id),
+        period: args.period,
+        number: args.number,
+        force: args.force,
+        overrides,
+    };
+    let stored = issue::issue(store, &TypstRenderer::new(), &request, &today())?;
     let number = &stored.receipt.number;
 
     let out = args

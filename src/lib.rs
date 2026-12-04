@@ -5,6 +5,7 @@
 //! - [`store`] persists settings, tenants and issued receipts in SQLite,
 //! - [`receipt`] holds the data model and French formatting helpers,
 //! - [`issue`] merges settings, a tenant profile and overrides into a receipt,
+//! - [`api`] serves the REST API over the same store,
 //! - [`render`] turns a [`receipt::Receipt`] into PDF bytes through a
 //!   pluggable [`render::Renderer`].
 //!
@@ -13,6 +14,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod api;
+pub mod error;
 pub mod issue;
 pub mod receipt;
 pub mod render;

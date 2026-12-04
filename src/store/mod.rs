@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, Migrations};
 
+use crate::error::conflict;
 use crate::settings::Settings;
 
 pub use receipts::StoredReceipt;
@@ -37,6 +38,8 @@ impl Store {
         }
         let conn = Connection::open(path)
             .with_context(|| format!("cannot open database at {}", path.display()))?;
+        // WAL lets the CLI read while the server writes, and vice versa.
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         Self::init(conn)
     }
 
@@ -82,7 +85,16 @@ impl Store {
             .context("cannot read settings")
     }
 
+    /// The number the next auto-numbered receipt will get, without using it.
+    pub fn next_receipt_number(&self) -> Result<String> {
+        let settings = self
+            .settings()?
+            .ok_or_else(|| conflict("no settings found — run `rent-receip init` first"))?;
+        Ok(settings.format_number(settings.next_receipt_number))
+    }
+
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        settings.validate()?;
         self.conn
             .execute(
                 "INSERT INTO settings (id, lessor_name, lessor_address, property_address, city,

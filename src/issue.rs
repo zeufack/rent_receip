@@ -1,15 +1,115 @@
 //! Turns settings, an optional tenant profile and per-receipt overrides into
 //! a [`Receipt`] ready to render. Shared by the CLI and the REST API.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use serde::Deserialize;
 
+use crate::error::{conflict, invalid};
 use crate::receipt::{Receipt, normalize_period, period_bounds_from};
+use crate::render::Renderer;
 use crate::settings::Settings;
-use crate::store::Tenant;
+use crate::store::{Store, StoredReceipt, Tenant};
+
+/// Everything needed to issue one receipt. This is also the JSON body of
+/// `POST /api/receipts`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct IssueRequest {
+    /// Saved tenant to bill. Without it, `overrides.lessee` is required.
+    #[serde(default)]
+    pub tenant_id: Option<i64>,
+    /// `YYYY-MM` (preferred) or free text such as `Novembre 2026`.
+    pub period: String,
+    /// Explicit receipt number; otherwise the next one is allocated.
+    #[serde(default)]
+    pub number: Option<String>,
+    /// Issue even if the tenant already has a receipt for this period.
+    #[serde(default)]
+    pub force: bool,
+    #[serde(flatten)]
+    pub overrides: Overrides,
+}
+
+/// Resolves the request into an unnumbered receipt and the tenant it bills.
+fn prepare(
+    store: &Store,
+    request: &IssueRequest,
+    today: &str,
+) -> Result<(Receipt, Option<Tenant>)> {
+    if request.period.trim().is_empty() {
+        return Err(invalid("period cannot be empty"));
+    }
+    let settings = store
+        .settings()?
+        .ok_or_else(|| conflict("no settings found — run `rent-receip init` first"))?;
+    let tenant = request
+        .tenant_id
+        .map(|id| {
+            store
+                .tenant(id)?
+                .ok_or_else(|| invalid(format!("no tenant with id {id}")))
+        })
+        .transpose()?;
+    let receipt = build_receipt(
+        &settings,
+        tenant.as_ref(),
+        &request.period,
+        request.overrides.clone(),
+        today,
+    )?;
+    Ok((receipt, tenant))
+}
+
+/// Validates, numbers, renders and records a receipt.
+///
+/// Refuses a second receipt for the same tenant and period unless
+/// `request.force` is set.
+pub fn issue(
+    store: &mut Store,
+    renderer: &dyn Renderer,
+    request: &IssueRequest,
+    today: &str,
+) -> Result<StoredReceipt> {
+    let (draft, tenant) = prepare(store, request, today)?;
+
+    if let Some(tenant) = &tenant
+        && !request.force
+        && let Some(existing) = store.receipt_for_period(tenant.id, &draft.period)?
+    {
+        return Err(conflict(format!(
+            "{} already issued to `{}` for {} — force to issue another, \
+             or reprint {} to get the PDF again",
+            existing.receipt.number, tenant.data.alias, draft.period, existing.receipt.number,
+        )));
+    }
+
+    store.issue_receipt(
+        draft,
+        tenant.as_ref().map(|t| t.id),
+        request.number.as_deref(),
+        |receipt| renderer.render(receipt),
+    )
+}
+
+/// Renders what [`issue`] would produce, without recording anything or
+/// consuming a receipt number.
+pub fn preview(
+    store: &Store,
+    renderer: &dyn Renderer,
+    request: &IssueRequest,
+    today: &str,
+) -> Result<Vec<u8>> {
+    let (mut draft, _) = prepare(store, request, today)?;
+    draft.number = match &request.number {
+        Some(number) => number.clone(),
+        None => store.next_receipt_number()?,
+    };
+    renderer.render(&draft)
+}
 
 /// Values given for one receipt. Each `Some` wins over the tenant profile,
 /// which wins over the settings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct Overrides {
     pub lessee: Option<String>,
     pub civility: Option<String>,
@@ -39,7 +139,8 @@ pub fn build_receipt(
     let lessee_name = overrides
         .lessee
         .or_else(|| profile.map(|p| p.name.clone()))
-        .context("a lessee name or a saved tenant is required")?;
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| invalid("a lessee name or a saved tenant is required"))?;
 
     let rent = overrides
         .rent
@@ -56,7 +157,7 @@ pub fn build_receipt(
     let total = rent
         .checked_add(charges)
         .and_then(|value| value.checked_add(energy))
-        .context("amount is too large")?;
+        .ok_or_else(|| invalid("amount is too large"))?;
 
     let start_day = profile.map_or(1, |p| p.period_start_day);
     let bounds = period_bounds_from(period, start_day);

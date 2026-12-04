@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Duplicate protection when issuing a second receipt for the same tenant and
   period (`--force` to override).
 - `RENT_RECEIP_HOME` to relocate the data directory.
+- `serve` command: a local REST API (axum) for settings, tenants and receipts,
+  including PDF download and preview. Listens on 127.0.0.1 only and checks the
+  `Host` header.
 
 ### Changed
 
@@ -25,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   imported automatically on first run.
 - Receipt numbers are allocated in a transaction, so concurrent runs can no
   longer produce duplicate numbers and failed renders do not consume one.
+- The database uses WAL mode so the CLI and the server can work concurrently.
 - Amount flags accept digit separators, e.g. `--rent "350 000"`.
 
 ## [0.1.0] - 2026-11-11

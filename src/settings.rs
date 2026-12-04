@@ -6,6 +6,8 @@ use anyhow::{Context, Result, bail};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+use crate::error::invalid;
+
 /// Environment variable that relocates every file the app reads or writes
 /// (database and legacy config). Mostly useful for tests and portable setups.
 pub const HOME_ENV: &str = "RENT_RECEIP_HOME";
@@ -77,7 +79,32 @@ pub fn legacy_config_path() -> Result<PathBuf> {
     Ok(dir.join("config.toml"))
 }
 
+/// Formats a receipt number, e.g. `Q-0007`.
+pub fn format_number(prefix: &str, number: u64) -> String {
+    format!("{prefix}-{number:04}")
+}
+
 impl Settings {
+    pub fn format_number(&self, number: u64) -> String {
+        format_number(&self.receipt_prefix, number)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.lessor_name.trim().is_empty() {
+            return Err(invalid("lessor name cannot be empty"));
+        }
+        if self.receipt_prefix.trim().is_empty() {
+            return Err(invalid("receipt prefix cannot be empty"));
+        }
+        if self.currency.trim().is_empty() {
+            return Err(invalid("currency cannot be empty"));
+        }
+        if self.next_receipt_number == 0 {
+            return Err(invalid("next receipt number must be at least 1"));
+        }
+        Ok(())
+    }
+
     /// Reads a pre-0.2 `config.toml`. Returns `None` when the file is absent.
     pub fn from_legacy_file(path: &Path) -> Result<Option<Self>> {
         let text = match fs::read_to_string(path) {

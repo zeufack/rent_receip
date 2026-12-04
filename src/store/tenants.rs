@@ -1,8 +1,9 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use super::Store;
+use crate::error::{conflict, invalid};
 
 /// Editable fields of a tenant profile.
 ///
@@ -45,23 +46,23 @@ pub struct Tenant {
 impl TenantData {
     pub fn validate(&self) -> Result<()> {
         if self.alias.is_empty() {
-            bail!("tenant alias cannot be empty");
+            return Err(invalid("tenant alias cannot be empty"));
         }
         if !self
             .alias
             .chars()
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
         {
-            bail!(
+            return Err(invalid(format!(
                 "tenant alias `{}` may only contain letters, digits, `-` and `_`",
                 self.alias
-            );
+            )));
         }
         if self.name.trim().is_empty() {
-            bail!("tenant name cannot be empty");
+            return Err(invalid("tenant name cannot be empty"));
         }
         if !(1..=28).contains(&self.period_start_day) {
-            bail!("period start day must be between 1 and 28");
+            return Err(invalid("period start day must be between 1 and 28"));
         }
         Ok(())
     }
@@ -155,9 +156,10 @@ impl Store {
                 id: self.conn.last_insert_rowid(),
                 data: data.clone(),
             }),
-            Err(err) if is_unique_violation(&err) => {
-                bail!("a tenant with alias `{}` already exists", data.alias)
-            }
+            Err(err) if is_unique_violation(&err) => Err(conflict(format!(
+                "a tenant with alias `{}` already exists",
+                data.alias
+            ))),
             Err(err) => Err(err).context("cannot create tenant"),
         }
     }
@@ -188,9 +190,10 @@ impl Store {
         );
         match result {
             Ok(changed) => Ok(changed > 0),
-            Err(err) if is_unique_violation(&err) => {
-                bail!("a tenant with alias `{}` already exists", data.alias)
-            }
+            Err(err) if is_unique_violation(&err) => Err(conflict(format!(
+                "a tenant with alias `{}` already exists",
+                data.alias
+            ))),
             Err(err) => Err(err).context("cannot update tenant"),
         }
     }

@@ -1,9 +1,10 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 
 use super::Store;
 use super::tenants::is_unique_violation;
+use crate::error::conflict;
 use crate::receipt::Receipt;
 
 /// A receipt as recorded in the database (the PDF is fetched separately).
@@ -79,12 +80,12 @@ impl Store {
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .optional()?
-                    .context("no settings found — run `rent-receip init` first")?;
+                    .ok_or_else(|| conflict("no settings found — run `rent-receip init` first"))?;
                 tx.execute(
                     "UPDATE settings SET next_receipt_number = ?1 WHERE id = 1",
                     [next + 1],
                 )?;
-                format!("{prefix}-{next:04}")
+                crate::settings::format_number(&prefix, next)
             }
         };
 
@@ -125,7 +126,10 @@ impl Store {
         match inserted {
             Ok(_) => {}
             Err(err) if is_unique_violation(&err) => {
-                bail!("receipt number `{}` already exists", receipt.number)
+                return Err(conflict(format!(
+                    "receipt number `{}` already exists",
+                    receipt.number
+                )));
             }
             Err(err) => return Err(err).context("cannot record the receipt"),
         }
@@ -151,6 +155,17 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .context("cannot list receipts")?;
         Ok(receipts)
+    }
+
+    pub fn receipt(&self, id: i64) -> Result<Option<StoredReceipt>> {
+        self.conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM receipts WHERE id = ?1"),
+                [id],
+                from_row,
+            )
+            .optional()
+            .context("cannot read receipt")
     }
 
     pub fn receipt_by_number(&self, number: &str) -> Result<Option<StoredReceipt>> {
@@ -199,6 +214,7 @@ mod tests {
     use super::*;
     use crate::store::tenants::tests::marie;
     use crate::store::tests::sample_settings;
+    use anyhow::bail;
 
     fn draft() -> Receipt {
         Receipt {
