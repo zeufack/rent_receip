@@ -9,11 +9,44 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  web:
+    name: web (typecheck, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
   check:
     name: fmt, clippy, test
+    needs: web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Test the binary with the interface embedded, as users get it.
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
 
       - uses: dtolnay/rust-toolchain@stable
         with:

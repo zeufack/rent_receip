@@ -44,11 +44,14 @@ pub enum Command {
     },
     /// Print the database location and current settings.
     Show,
-    /// Run the local REST API (listens on 127.0.0.1 only).
+    /// Run the web interface and REST API (listens on 127.0.0.1 only).
     Serve {
         /// Port to listen on.
         #[arg(long, short, default_value_t = 8080)]
         port: u16,
+        /// Open the interface in the default browser.
+        #[arg(long)]
+        open: bool,
     },
 }
 

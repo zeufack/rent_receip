@@ -368,3 +368,60 @@ async fn renders_a_real_pdf_through_the_api() {
     .await;
     assert!(pdf.body.starts_with(b"%PDF-") && pdf.body.len() > 1_000);
 }
+
+#[tokio::test]
+async fn serves_the_interface_outside_api() {
+    let app = app_with(FakeRenderer);
+
+    // A client-side route gets the app shell (or the "not built" page).
+    for path in ["/", "/locataires", "/quittances/nouvelle"] {
+        let response = call(&app, Method::GET, path, None).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        assert!(
+            response.headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let csp = response.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("default-src 'self'"), "{csp}");
+        assert_eq!(response.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+
+    // Missing files are not answered with the app shell.
+    let response = call(&app, Method::GET, "/assets/missing.js", None).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+
+    // Unknown API routes stay JSON.
+    let response = call(&app, Method::GET, "/api/missing", None).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.error(), "no such route");
+
+    let response = call(&app, Method::POST, "/locataires", Some(json!({}))).await;
+    assert_eq!(response.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn embedded_assets_are_served_with_long_cache() {
+    let app = app_with(FakeRenderer);
+    let index = call(&app, Method::GET, "/", None).await;
+    let html = String::from_utf8(index.body).unwrap();
+    // Only meaningful when web/dist was built before compiling.
+    let Some(start) = html.find("/assets/") else {
+        return;
+    };
+    let asset = &html[start..];
+    let asset = &asset[..asset.find('"').unwrap()];
+
+    let response = call(&app, Method::GET, asset, None).await;
+    assert_eq!(response.status, StatusCode::OK, "{asset}");
+    assert!(!response.body.is_empty());
+    assert!(
+        response.headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+}

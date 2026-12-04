@@ -26,9 +26,11 @@ primary residence.
 
 ## Install
 
-From a checkout:
+From a checkout, build the web interface first (needs Node.js 20+), then the
+binary, which embeds it:
 
 ```bash
+(cd web && npm ci && npm run build)
 cargo build --release
 ./target/release/rent-receip --help
 ```
@@ -36,9 +38,13 @@ cargo build --release
 Or install it into `~/.cargo/bin`:
 
 ```bash
+(cd web && npm ci && npm run build)
 cargo install --path .
 rent-receip --help
 ```
+
+Without the `web/dist` build the binary still works: the CLI and the REST API
+are complete, and the web address shows how to add the interface.
 
 > The Cargo package is named `rent_receip` (underscores) while the installed
 > binary is `rent-receip` (hyphens).
@@ -106,7 +112,7 @@ rent-receip new \
 | `history [--tenant <alias>]` | List issued receipts |
 | `reprint <number> [-o <path>]` | Write an issued receipt's PDF again |
 | `show` | Print the database path and settings |
-| `serve [--port 8080]` | Run the local REST API |
+| `serve [--port 8080] [--open]` | Run the web interface and REST API |
 
 Run any command with `--help` for every flag. Values are resolved in this order:
 **command-line flag → tenant profile → settings default**.
@@ -132,8 +138,7 @@ Useful `new` flags:
 
 ## REST API
 
-`rent-receip serve` starts a JSON API on `http://127.0.0.1:8080` over the same
-database, so the CLI keeps working alongside it.
+`rent-receip serve` also exposes a JSON API under `/api` on the same address.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -165,9 +170,16 @@ and rejects requests whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`
 
 ## Web interface
 
-A React interface lives in `web/` (Vite + TypeScript). It is in French and talks
-only to the local API. During development, run the API and the UI side by
-side:
+```bash
+rent-receip serve --open    # http://127.0.0.1:8080
+```
+
+The interface (in French) is embedded in the binary: a dashboard of the month,
+tenants, the receipt history with the PDFs, and issuing with a live preview. The
+CLI keeps working on the same data while it runs.
+
+The source lives in `web/` (Vite + React + TypeScript). During development, run
+the API and the UI dev server side by side:
 
 ```bash
 cargo run -- serve          # API on 127.0.0.1:8080
@@ -175,7 +187,8 @@ cd web && npm install && npm run dev   # UI on http://localhost:5173
 ```
 
 Vite forwards `/api` to the Rust server. `npm run build` type-checks and writes
-the production bundle to `web/dist`. Fonts are bundled, so the interface makes
+the production bundle to `web/dist`, which `build.rs` embeds at the next
+`cargo build`. Fonts are bundled, so the interface makes
 no request outside your machine.
 
 ## Data storage
@@ -220,6 +233,7 @@ template is embedded, the binary stays self-contained.
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
+(cd web && npm run typecheck)
 ```
 
 ## Uninstall

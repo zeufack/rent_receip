@@ -31,7 +31,7 @@ fn run() -> Result<()> {
         Command::History { tenant } => history(&store, tenant.as_deref()),
         Command::Reprint { number, out } => reprint(&store, &number, out),
         Command::Show => show(&store),
-        Command::Serve { port } => serve(store, port),
+        Command::Serve { port, open } => serve(store, port, open),
     }
 }
 
@@ -39,13 +39,13 @@ fn today() -> String {
     Local::now().format("%d/%m/%Y").to_string()
 }
 
-fn serve(store: Store, port: u16) -> Result<()> {
+fn serve(store: Store, port: u16, open: bool) -> Result<()> {
     let state = AppState::new(store, TypstRenderer::new());
     // Loopback only: the API has no authentication.
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     tokio::runtime::Runtime::new()
         .context("cannot start the async runtime")?
-        .block_on(api::serve(state, addr))
+        .block_on(api::serve(state, addr, open))
 }
 
 /// Opens the database, importing a pre-0.2 `config.toml` the first time.

@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - React web interface in `web/` (French): dashboard of the month, tenants,
   receipt history with inline PDFs, issuing with a live preview, settings and a
   first-run setup.
+- The web interface is embedded in the binary at build time (`build.rs`);
+  `serve` hosts it with a strict Content Security Policy. `serve --open` opens
+  it in the browser.
 
 ### Changed
 

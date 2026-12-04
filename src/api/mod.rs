@@ -20,6 +20,7 @@ mod error;
 mod receipts;
 mod settings;
 mod tenants;
+mod ui;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -27,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, anyhow};
 use axum::extract::{FromRequest, FromRequestParts, Path, Request};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -112,17 +113,13 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/receipts/preview", post(receipts::preview))
         .route("/api/receipts/{id}", get(receipts::get))
         .route("/api/receipts/{id}/pdf", get(receipts::pdf))
-        .fallback(not_found)
+        .fallback(ui::serve)
         .layer(middleware::from_fn(require_local_host))
         .with_state(state)
 }
 
 async fn health() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
-}
-
-async fn not_found() -> ApiError {
-    ApiError::new(StatusCode::NOT_FOUND, "no such route")
 }
 
 /// Rejects requests whose `Host` is not a loopback name.
@@ -138,7 +135,17 @@ async fn require_local_host(request: Request, next: Next) -> Response {
         Some(value) => value.to_str().is_ok_and(is_loopback_host),
     };
     if allowed {
-        next.run(request).await
+        let mut response = next.run(request).await;
+        let headers = response.headers_mut();
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        headers.insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        );
+        response
     } else {
         ApiError::new(StatusCode::FORBIDDEN, "host not allowed").into_response()
     }
@@ -154,20 +161,40 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 /// Serves the API on `addr` until Ctrl-C.
-pub async fn serve(state: SharedState, addr: SocketAddr) -> Result<()> {
+pub async fn serve(state: SharedState, addr: SocketAddr, open_browser: bool) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("cannot listen on {addr}"))?;
-    println!(
-        "rent-receip API listening on http://{} (Ctrl-C to stop)",
-        listener.local_addr()?
-    );
+    let url = format!("http://{}", listener.local_addr()?);
+    if ui::is_embedded() {
+        println!("rent-receip running at {url} (Ctrl-C to stop)");
+    } else {
+        println!("rent-receip API listening on {url} (Ctrl-C to stop)");
+        println!("note: this build has no web interface; see {url}/ for how to add it");
+    }
+    if open_browser {
+        open_url(&url);
+    }
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
         .context("server error")
+}
+
+/// Best effort: a missing opener only prints a hint.
+fn open_url(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    if std::process::Command::new(opener).arg(url).spawn().is_err() {
+        eprintln!("could not open a browser; visit {url}");
+    }
 }
 
 #[cfg(test)]

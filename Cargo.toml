@@ -8,7 +8,7 @@ license = "MIT"
 readme = "README.md"
 keywords = ["pdf", "rent", "receipt", "quittance", "typst"]
 categories = ["command-line-utilities"]
-exclude = ["/modele_*.doc", "/quittance*.pdf"]
+exclude = ["/modele_*.doc", "/quittance*.pdf", "/web/node_modules"]
 
 [[bin]]
 name = "rent-receip"
