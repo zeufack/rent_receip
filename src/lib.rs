@@ -1,8 +1,10 @@
 //! Generate rent receipts (*quittances de loyer*) as PDF files.
 //!
-//! The crate is split into three layers:
-//! - [`config`] loads and saves the user defaults,
+//! The crate is split into these layers:
+//! - [`settings`] holds the lessor details and file locations,
+//! - [`store`] persists settings, tenants and issued receipts in SQLite,
 //! - [`receipt`] holds the data model and French formatting helpers,
+//! - [`issue`] merges settings, a tenant profile and overrides into a receipt,
 //! - [`render`] turns a [`receipt::Receipt`] into PDF bytes through a
 //!   pluggable [`render::Renderer`].
 //!
@@ -11,6 +13,8 @@
 
 #![forbid(unsafe_code)]
 
-pub mod config;
+pub mod issue;
 pub mod receipt;
 pub mod render;
+pub mod settings;
+pub mod store;

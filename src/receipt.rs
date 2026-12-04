@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
 
 /// Everything that varies from one receipt to the next.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
     pub number: String,
     pub date: String,
@@ -123,25 +124,39 @@ pub fn normalize_period(raw: &str) -> String {
 
 /// For a `YYYY-MM` period, returns the first and last day as `dd/mm/yyyy`.
 pub fn period_bounds(raw: &str) -> Option<(String, String)> {
+    period_bounds_from(raw, 1)
+}
+
+/// Like [`period_bounds`], for a rental month starting on `start_day`
+/// (1–28): `2026-11` with day 5 runs from 05/11/2026 to 04/12/2026.
+pub fn period_bounds_from(raw: &str, start_day: u32) -> Option<(String, String)> {
+    let (year, month) = parse_year_month(raw)?;
+    if !(1..=28).contains(&start_day) {
+        return None;
+    }
+
+    let start = NaiveDate::from_ymd_opt(year, month, start_day)?;
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let end = NaiveDate::from_ymd_opt(next_year, next_month, start_day)?.pred_opt()?;
+
+    Some((
+        start.format("%d/%m/%Y").to_string(),
+        end.format("%d/%m/%Y").to_string(),
+    ))
+}
+
+fn parse_year_month(raw: &str) -> Option<(i32, u32)> {
     let mut parts = raw.split('-');
     let year = parts.next()?.parse::<i32>().ok()?;
     let month = parts.next()?.parse::<u32>().ok()?;
     if parts.next().is_some() || !(1..=12).contains(&month) {
         return None;
     }
-
-    let start = NaiveDate::from_ymd_opt(year, month, 1)?;
-    let (next_year, next_month) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    let end = NaiveDate::from_ymd_opt(next_year, next_month, 1)?.pred_opt()?;
-
-    Some((
-        start.format("%d/%m/%Y").to_string(),
-        end.format("%d/%m/%Y").to_string(),
-    ))
+    Some((year, month))
 }
 
 pub fn amount_in_words(amount: u64, currency: &str) -> String {
@@ -344,6 +359,21 @@ mod tests {
             period_bounds("2024-02"),
             Some(("01/02/2024".to_string(), "29/02/2024".to_string()))
         );
+    }
+
+    #[test]
+    fn computes_period_bounds_with_a_start_day() {
+        assert_eq!(
+            period_bounds_from("2026-11", 5),
+            Some(("05/11/2026".to_string(), "04/12/2026".to_string()))
+        );
+        assert_eq!(
+            period_bounds_from("2026-12", 15),
+            Some(("15/12/2026".to_string(), "14/01/2027".to_string()))
+        );
+        assert_eq!(period_bounds_from("2026-11", 0), None);
+        assert_eq!(period_bounds_from("2026-11", 29), None);
+        assert_eq!(period_bounds_from("Novembre 2026", 5), None);
     }
 
     #[test]

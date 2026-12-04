@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand};
+use rent_receip::settings::parse_amount;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -16,42 +17,125 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Ask for the defaults once and store them in the config file.
+    /// Ask for the lessor details and defaults, and store them.
     Init {
-        /// Overwrite an existing config file.
+        /// Overwrite existing settings (current values are offered as defaults).
         #[arg(long)]
         force: bool,
     },
-    /// Generate a rent receipt PDF.
+    /// Generate a rent receipt PDF and record it in the history.
     New(Box<NewArgs>),
-    /// Print the current configuration.
+    /// Manage saved tenants.
+    #[command(subcommand, arg_required_else_help = true)]
+    Tenant(TenantCommand),
+    /// List issued receipts, newest first.
+    History {
+        /// Only show receipts of this tenant.
+        #[arg(long, short)]
+        tenant: Option<String>,
+    },
+    /// Write the PDF of an issued receipt again, exactly as it was issued.
+    Reprint {
+        /// Receipt number, e.g. `Q-0007`.
+        number: String,
+        /// Output PDF path.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Print the database location and current settings.
     Show,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum TenantCommand {
+    /// Save a new tenant.
+    Add {
+        /// Short unique handle, e.g. `marie`.
+        alias: String,
+        #[command(flatten)]
+        fields: TenantFields,
+    },
+    /// List saved tenants.
+    List,
+    /// Show every field of a tenant.
+    Show { alias: String },
+    /// Change some fields of a tenant.
+    Edit {
+        alias: String,
+        /// New alias.
+        #[arg(long)]
+        rename: Option<String>,
+        #[command(flatten)]
+        fields: TenantFields,
+    },
+    /// Delete a tenant. Their issued receipts are kept.
+    Remove { alias: String },
+}
+
+/// Tenant profile fields. For `edit`, an empty `--property` resets it to the
+/// configured default.
 #[derive(Debug, Args)]
+pub struct TenantFields {
+    /// Full name printed on receipts. Required for `add`.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// e.g. `Monsieur` or `Madame`.
+    #[arg(long)]
+    pub civility: Option<String>,
+    /// Tenant postal address.
+    #[arg(long)]
+    pub address: Option<String>,
+    /// Rented property, if different from the configured one.
+    #[arg(long)]
+    pub property: Option<String>,
+    /// Monthly rent, if different from the configured default.
+    #[arg(long, value_parser = amount)]
+    pub rent: Option<u64>,
+    /// Monthly charges, if different from the configured default.
+    #[arg(long, value_parser = amount)]
+    pub charges: Option<u64>,
+    /// Contribution to energy savings.
+    #[arg(long, value_parser = amount)]
+    pub energy: Option<u64>,
+    /// e.g. `Espèces` or `Virement`.
+    #[arg(long)]
+    pub payment_method: Option<String>,
+    /// Day of the month the rental period starts (1–28).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=28))]
+    pub start_day: Option<u32>,
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("who").required(true).args(["tenant", "lessee"])))]
 pub struct NewArgs {
     /// Billing period, e.g. `2026-11` or `Novembre 2026`.
     #[arg(long, short)]
     pub period: String,
-    /// Tenant full name.
+    /// Saved tenant alias (see `rent-receip tenant list`).
+    #[arg(long, short)]
+    pub tenant: Option<String>,
+    /// Tenant full name, for a tenant that is not saved.
     #[arg(long)]
-    pub lessee: String,
+    pub lessee: Option<String>,
+    /// Save the `--lessee` details as a new tenant under this alias.
+    #[arg(long, requires = "lessee")]
+    pub save_tenant: Option<String>,
     /// Tenant postal address.
     #[arg(long)]
     pub lessee_address: Option<String>,
     /// Tenant civility, e.g. `Monsieur` or `Madame`.
     #[arg(long)]
     pub civility: Option<String>,
-    /// Rent (loyer) in major currency units. Defaults to the configured amount.
-    #[arg(long, alias = "amount")]
+    /// Rent (loyer) in major currency units.
+    #[arg(long, alias = "amount", value_parser = amount)]
     pub rent: Option<u64>,
-    /// Provision for charges in major currency units. Defaults to the configured value.
-    #[arg(long)]
+    /// Provision for charges in major currency units.
+    #[arg(long, value_parser = amount)]
     pub charges: Option<u64>,
     /// Contribution to energy savings in major currency units.
-    #[arg(long)]
+    #[arg(long, value_parser = amount)]
     pub energy: Option<u64>,
-    /// Property address. Defaults to the configured one.
+    /// Property address.
     #[arg(long)]
     pub property: Option<String>,
     /// First day of the rental period (`dd/mm/yyyy`). Derived from `--period` when possible.
@@ -72,7 +156,14 @@ pub struct NewArgs {
     /// Payment method, e.g. `Espèces` or `Virement`.
     #[arg(long)]
     pub payment_method: Option<String>,
+    /// Issue even if this tenant already has a receipt for the period.
+    #[arg(long)]
+    pub force: bool,
     /// Output PDF path.
     #[arg(long, short)]
     pub out: Option<PathBuf>,
+}
+
+fn amount(raw: &str) -> Result<u64, String> {
+    parse_amount(raw).ok_or_else(|| format!("`{raw}` is not a whole amount"))
 }

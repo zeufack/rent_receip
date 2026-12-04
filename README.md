@@ -10,7 +10,10 @@ primary residence.
 ## Features
 
 - Interactive first-run setup with persisted defaults
-- One command per receipt, with sensible defaults for rent and charges
+- Saved tenant profiles: one short command per monthly receipt
+- Receipt history in a local SQLite database, with the exact PDF kept for reprints
+- Duplicate protection: a tenant cannot get two receipts for the same period by accident
+- Rental periods that start on any day of the month (e.g. the 5th to the 4th)
 - Amounts written out in French words
 - A4 PDF output, matching the official quittance layout
 - Receipt numbers, issue date, payment date and rental period are configurable
@@ -42,22 +45,45 @@ rent-receip --help
 
 ## Quick start
 
-Run the setup once. It stores your defaults in the platform config directory:
+Run the setup once. It stores your lessor details and defaults:
 
 ```bash
 rent-receip init
 ```
 
-Generate a receipt for a given month:
+Save your tenants once:
 
 ```bash
-rent-receip new --period 2026-11 --lessee "Marie Kamga"
+rent-receip tenant add marie --name "Marie Kamga" --civility Madame \
+  --address "45 boulevard de la Liberté" --rent 300000 --start-day 5
+rent-receip tenant add paul --name "Paul Ngono"
+rent-receip tenant list
 ```
 
-This writes `quittance-novembre-2026-marie-kamga.pdf` using the configured rent
-and charges.
+Then each month:
 
-A more complete example:
+```bash
+rent-receip new --tenant marie --period 2026-11
+```
+
+This writes `quittance-novembre-2026-marie-kamga.pdf` for the period
+05/11/2026 – 04/12/2026 and records it as `Q-0001`. Running the same command
+again is refused, so a tenant cannot be billed twice for a period by accident
+(`--force` overrides this).
+
+Review and reprint what was issued:
+
+```bash
+rent-receip history                 # all receipts, newest first
+rent-receip history --tenant marie
+rent-receip reprint Q-0001 -o copy.pdf
+```
+
+`reprint` writes the stored PDF byte for byte, so it is identical to the original
+even if the tenant or the template changed since.
+
+A one-off receipt for someone who is not saved also works, and
+`--save-tenant <alias>` keeps their details for next time:
 
 ```bash
 rent-receip new \
@@ -67,60 +93,72 @@ rent-receip new \
   --rent 620 --charges 80 --energy 0 \
   --period-start 01/11/2026 --period-end 30/11/2026 \
   --date 02/11/2026 --payment-date 02/11/2026 \
-  --out quittance.pdf
+  --save-tenant amina --out quittance.pdf
 ```
 
-Show the current configuration and its path:
+## Commands
 
-```bash
-rent-receip show
-```
+| Command | Purpose |
+| --- | --- |
+| `init [--force]` | Set the lessor details and defaults |
+| `tenant add/list/show/edit/remove` | Manage saved tenants |
+| `new` | Issue a receipt PDF and record it |
+| `history [--tenant <alias>]` | List issued receipts |
+| `reprint <number> [-o <path>]` | Write an issued receipt's PDF again |
+| `show` | Print the database path and settings |
 
-## Options
+Run any command with `--help` for every flag. Values are resolved in this order:
+**command-line flag → tenant profile → settings default**.
 
-Run `rent-receip new --help` for the full list. Useful flags:
+Useful `new` flags:
 
 | Flag | Meaning |
 | --- | --- |
-| `--period` | Billing period, e.g. `2026-11` or `Novembre 2026` |
-| `--lessee`, `--civility`, `--lessee-address` | Tenant details |
+| `--tenant`, `-t` | Saved tenant alias |
+| `--period`, `-p` | Billing period, e.g. `2026-11` or `Novembre 2026` |
+| `--lessee`, `--civility`, `--lessee-address` | Tenant details for an unsaved tenant (or to override a profile) |
+| `--save-tenant` | Save the `--lessee` details as a tenant |
 | `--rent`, `--charges`, `--energy` | Amounts in major currency units |
 | `--property` | Override the rented property address |
 | `--period-start`, `--period-end` | Rental period bounds (`dd/mm/yyyy`) |
 | `--date`, `--payment-date` | Issue and payment dates (`dd/mm/yyyy`) |
-| `--number` | Explicit receipt number (disables auto-increment for this run) |
+| `--number` | Explicit receipt number (does not advance the counter) |
 | `--payment-method` | Optional payment method shown on the receipt |
+| `--force` | Issue even if the tenant already has a receipt for this period |
 | `--out`, `-o` | Output PDF path |
 
 `--amount` is accepted as an alias for `--rent`.
 
-## Configuration
+## Data storage
 
-`rent-receip init` writes a TOML file (the exact path is printed by
-`rent-receip show`, typically `~/.config/rent-receip/config.toml` on Linux):
+Settings, tenants and issued receipts (including their PDFs) are kept in a
+single SQLite file. `rent-receip show` prints its path, typically
+`~/.local/share/rent-receip/data.db` on Linux. Back this file up to keep your
+receipt history.
 
-```toml
-lessor_name = "Jean Dupont"
-lessor_address = "12 rue des Palmiers"
-property_address = "Appartement 3, immeuble Les Palmiers, Akwa"
-city = "Douala"
-default_rent = 350000
-default_charges = 25000
-currency = "FCFA"
-receipt_prefix = "Q"
-next_receipt_number = 1
-```
+Set `RENT_RECEIP_HOME=/some/dir` to keep the database (and look for a legacy
+config) in another directory instead.
 
-You can edit it directly, or re-run `rent-receip init --force` to overwrite it.
-Per-run flags override the stored defaults without changing the file.
+**Upgrading from 0.1:** the first run reads your existing
+`~/.config/rent-receip/config.toml` into the database, including the receipt
+counter. The file is no longer used afterwards; change settings with
+`rent-receip init --force`.
 
 ## How it works
 
-- `src/config.rs` loads and saves the user defaults.
+- `src/settings.rs` defines the lessor settings and file locations.
+- `src/store/` is the SQLite layer (settings, tenants, receipts), with schema
+  migrations in `src/store/migrations/`.
+- `src/issue.rs` merges settings, a tenant profile and per-run overrides into a
+  receipt.
 - `src/receipt.rs` holds the data model, French amount-to-words conversion and
   period helpers.
 - `src/render/` defines a `Renderer` trait with a Typst implementation.
 - `assets/receipt.typ` is the receipt layout, embedded with `include_str!`.
+
+Numbering, rendering and recording happen in one database transaction, so two
+runs at the same time never share a number and a failed render does not use one
+up.
 
 To customise the document, edit `assets/receipt.typ` and rebuild. Because the
 template is embedded, the binary stays self-contained.
@@ -137,7 +175,8 @@ cargo test
 
 ```bash
 cargo uninstall rent_receip
-rm -rf ~/.config/rent-receip   # optional: remove saved settings
+rm -rf ~/.local/share/rent-receip   # optional: remove tenants and receipt history
+rm -rf ~/.config/rent-receip        # optional: remove a pre-0.2 config file
 ```
 
 ## License
