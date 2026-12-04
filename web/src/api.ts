@@ -5,8 +5,10 @@ export interface Settings {
   lessor_address: string;
   property_address: string;
   city: string;
-  default_rent: number;
-  default_charges: number;
+  /** Amounts are integer cents: 65050 is 650,50 €. */
+  default_rent_cents: number;
+  default_charges_cents: number;
+  /** ISO code such as `EUR`. */
   currency: string;
   receipt_prefix: string;
   next_receipt_number: number;
@@ -24,9 +26,10 @@ export interface TenantData {
   address: string;
   /** `null` falls back to the settings. */
   property_address: string | null;
-  rent: number | null;
-  charges: number | null;
-  energy: number | null;
+  /** Cents; `null` falls back to the settings. */
+  rent_cents: number | null;
+  charges_cents: number | null;
+  energy_cents: number | null;
   payment_method: string;
   period_start_day: number;
 }
@@ -53,10 +56,10 @@ export interface Receipt {
   lessee_civility: string;
   property_address: string;
   city: string;
-  rent: number;
-  charges: number;
-  energy: number;
-  total: number;
+  rent_cents: number;
+  charges_cents: number;
+  energy_cents: number;
+  total_cents: number;
   currency: string;
   payment_method: string;
   payment_date: string;
@@ -72,9 +75,9 @@ export interface IssueRequest {
   civility?: string;
   lessee_address?: string;
   property?: string;
-  rent?: number;
-  charges?: number;
-  energy?: number;
+  rent_cents?: number;
+  charges_cents?: number;
+  energy_cents?: number;
   period_start?: string;
   period_end?: string;
   date?: string;

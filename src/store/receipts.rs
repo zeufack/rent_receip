@@ -20,8 +20,8 @@ pub struct StoredReceipt {
 
 const COLUMNS: &str = "id, tenant_id, created_at, number, issue_date, period, period_start, \
                        period_end, lessor_name, lessor_address, lessee_name, lessee_address, \
-                       lessee_civility, property_address, city, rent, charges, energy, total, \
-                       currency, payment_method, payment_date";
+                       lessee_civility, property_address, city, rent_cents, charges_cents, \
+                       energy_cents, total_cents, currency, payment_method, payment_date";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<StoredReceipt> {
     Ok(StoredReceipt {
@@ -95,8 +95,9 @@ impl Store {
         let inserted = tx.execute(
             "INSERT INTO receipts (number, tenant_id, issue_date, period, period_start, period_end,
                                    lessor_name, lessor_address, lessee_name, lessee_address,
-                                   lessee_civility, property_address, city, rent, charges,
-                                   energy, total, currency, payment_method, payment_date, pdf)
+                                   lessee_civility, property_address, city, rent_cents,
+                                   charges_cents, energy_cents, total_cents, currency,
+                                   payment_method, payment_date, pdf)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21)",
             params![
@@ -212,6 +213,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::money::Cents;
     use crate::store::tenants::tests::marie;
     use crate::store::tests::sample_settings;
     use anyhow::bail;
@@ -225,16 +227,16 @@ mod tests {
             period_end: "04/12/2026".into(),
             lessor_name: "Jean Dupont".into(),
             lessor_address: String::new(),
-            lessee_name: "Marie Kamga".into(),
+            lessee_name: "Marie Dubois".into(),
             lessee_address: String::new(),
             lessee_civility: "Madame".into(),
             property_address: "Appartement 3".into(),
-            city: "Douala".into(),
-            rent: 300_000,
-            charges: 25_000,
-            energy: 0,
-            total: 325_000,
-            currency: "FCFA".into(),
+            city: "Lyon".into(),
+            rent: Cents(62_000),
+            charges: Cents(4_530),
+            energy: Cents::ZERO,
+            total: Cents(66_530),
+            currency: "EUR".into(),
             payment_method: String::new(),
             payment_date: "05/11/2026".into(),
         }
@@ -267,7 +269,7 @@ mod tests {
             store.receipt_pdf(first.id).unwrap().unwrap(),
             b"%PDF-Q-0001"
         );
-        assert_eq!(first.receipt.rent, 300_000);
+        assert_eq!(first.receipt.rent, Cents(62_000));
     }
 
     #[test]
@@ -346,6 +348,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(kept.tenant_id, None);
-        assert_eq!(kept.receipt.lessee_name, "Marie Kamga");
+        assert_eq!(kept.receipt.lessee_name, "Marie Dubois");
     }
 }

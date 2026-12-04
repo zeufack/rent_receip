@@ -5,6 +5,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use crate::error::{conflict, invalid};
+use crate::money::Cents;
 use crate::receipt::{Receipt, normalize_period, period_bounds_from};
 use crate::render::Renderer;
 use crate::settings::Settings;
@@ -115,9 +116,12 @@ pub struct Overrides {
     pub civility: Option<String>,
     pub lessee_address: Option<String>,
     pub property: Option<String>,
-    pub rent: Option<u64>,
-    pub charges: Option<u64>,
-    pub energy: Option<u64>,
+    #[serde(rename = "rent_cents")]
+    pub rent: Option<Cents>,
+    #[serde(rename = "charges_cents")]
+    pub charges: Option<Cents>,
+    #[serde(rename = "energy_cents")]
+    pub energy: Option<Cents>,
     pub period_start: Option<String>,
     pub period_end: Option<String>,
     pub date: Option<String>,
@@ -153,7 +157,7 @@ pub fn build_receipt(
     let energy = overrides
         .energy
         .or_else(|| profile.and_then(|p| p.energy))
-        .unwrap_or(0);
+        .unwrap_or(Cents::ZERO);
     let total = rent
         .checked_add(charges)
         .and_then(|value| value.checked_add(energy))
@@ -215,10 +219,10 @@ mod tests {
             lessor_name: "Jean Dupont".into(),
             lessor_address: "12 rue des Palmiers".into(),
             property_address: "Immeuble Les Palmiers".into(),
-            city: "Douala".into(),
-            default_rent: 350_000,
-            default_charges: 25_000,
-            currency: "FCFA".into(),
+            city: "Lyon".into(),
+            default_rent: Cents(65_000),
+            default_charges: Cents(4_530),
+            currency: "EUR".into(),
             receipt_prefix: "Q".into(),
             next_receipt_number: 1,
         }
@@ -229,11 +233,11 @@ mod tests {
             id: 1,
             data: TenantData {
                 alias: "marie".into(),
-                name: "Marie Kamga".into(),
+                name: "Marie Dubois".into(),
                 civility: "Madame".into(),
                 address: "45 boulevard de la Liberté".into(),
                 property_address: Some("Appartement 3".into()),
-                rent: Some(300_000),
+                rent: Some(Cents(62_000)),
                 payment_method: "Espèces".into(),
                 period_start_day: 5,
                 ..TenantData::default()
@@ -252,12 +256,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(receipt.lessee_name, "Marie Kamga");
+        assert_eq!(receipt.lessee_name, "Marie Dubois");
         assert_eq!(receipt.lessee_civility, "Madame");
         assert_eq!(receipt.property_address, "Appartement 3");
-        assert_eq!(receipt.rent, 300_000); // from the tenant
-        assert_eq!(receipt.charges, 25_000); // from the settings
-        assert_eq!(receipt.total, 325_000);
+        assert_eq!(receipt.rent, Cents(62_000)); // from the tenant
+        assert_eq!(receipt.charges, Cents(4_530)); // from the settings
+        assert_eq!(receipt.total, Cents(66_530));
         assert_eq!(receipt.period, "Novembre 2026");
         assert_eq!(receipt.period_start, "05/11/2026");
         assert_eq!(receipt.period_end, "04/12/2026");
@@ -268,14 +272,14 @@ mod tests {
     #[test]
     fn overrides_win_over_the_profile() {
         let overrides = Overrides {
-            rent: Some(100),
+            rent: Some(Cents(100)),
             lessee: Some("Autre Nom".into()),
             period_start: Some("01/11/2026".into()),
             ..Overrides::default()
         };
         let receipt =
             build_receipt(&settings(), Some(&tenant()), "2026-11", overrides, "x").unwrap();
-        assert_eq!(receipt.rent, 100);
+        assert_eq!(receipt.rent, Cents(100));
         assert_eq!(receipt.lessee_name, "Autre Nom");
         assert_eq!(receipt.period_start, "01/11/2026");
         assert_eq!(receipt.period_end, "04/12/2026");
@@ -291,11 +295,11 @@ mod tests {
     #[test]
     fn ad_hoc_receipt_uses_settings_defaults() {
         let overrides = Overrides {
-            lessee: Some("Paul Ngono".into()),
+            lessee: Some("Paul Martin".into()),
             ..Overrides::default()
         };
         let receipt = build_receipt(&settings(), None, "2026-11", overrides, "x").unwrap();
-        assert_eq!(receipt.rent, 350_000);
+        assert_eq!(receipt.rent, Cents(65_000));
         assert_eq!(receipt.property_address, "Immeuble Les Palmiers");
         assert_eq!(receipt.period_start, "01/11/2026");
         assert_eq!(receipt.period_end, "30/11/2026");

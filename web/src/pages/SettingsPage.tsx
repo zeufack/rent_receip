@@ -3,9 +3,10 @@ import { useState, type FormEvent } from "react";
 import type { Settings, SettingsUpdate } from "../api";
 import { Card, Field, Spinner, useToast } from "../components/ui";
 import { useSaveSettings } from "../data";
-import { formatNumber } from "../format";
+import { centsInput, currencySymbol, formatNumber, parseCents } from "../format";
 
-const parse = (value: string) => Number(value.replace(/[\s_  ]/g, "")) || 0;
+/** Whole number for the counter field. */
+const parseInteger = (value: string) => Number(value.replace(/\D/g, "")) || 0;
 
 /** Shared by the settings page and the first-run setup. */
 export function SettingsForm({
@@ -22,9 +23,9 @@ export function SettingsForm({
     lessor_address: settings?.lessor_address ?? "",
     property_address: settings?.property_address ?? "",
     city: settings?.city ?? "",
-    default_rent: String(settings?.default_rent ?? ""),
-    default_charges: String(settings?.default_charges ?? "0"),
-    currency: settings?.currency ?? "FCFA",
+    default_rent: centsInput(settings?.default_rent_cents),
+    default_charges: settings ? centsInput(settings.default_charges_cents) : "0",
+    currency: settings?.currency ?? "EUR",
     receipt_prefix: settings?.receipt_prefix ?? "Q",
     next_receipt_number: String(settings?.next_receipt_number ?? 1),
   });
@@ -32,24 +33,33 @@ export function SettingsForm({
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
 
-  const nextChanged = settings !== null && parse(form.next_receipt_number) !== settings.next_receipt_number;
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const nextChanged = settings !== null && parseInteger(form.next_receipt_number) !== settings.next_receipt_number;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const rent = parseCents(form.default_rent);
+    const charges = parseCents(form.default_charges) ?? 0;
+    if (rent === null || rent === undefined || charges === null) {
+      setInvalid("Montant invalide : utilisez par exemple 650 ou 650,50.");
+      return;
+    }
+    setInvalid(null);
+    const { default_rent: _rent, default_charges: _charges, ...rest } = form;
     const update: SettingsUpdate = {
-      ...form,
-      default_rent: parse(form.default_rent),
-      default_charges: parse(form.default_charges),
+      ...rest,
+      default_rent_cents: rent,
+      default_charges_cents: charges,
       // Only send the counter when it was changed on purpose (see the API).
       next_receipt_number:
-        settings === null || nextChanged ? Math.max(1, parse(form.next_receipt_number)) : undefined,
+        settings === null || nextChanged ? Math.max(1, parseInteger(form.next_receipt_number)) : undefined,
     };
     save.mutate(update, { onSuccess: onSaved });
   };
 
   return (
     <form className="form" onSubmit={submit}>
-      {save.error && <div className="notice">{save.error.message}</div>}
+      {(invalid ?? save.error) && <div className="notice">{invalid ?? save.error?.message}</div>}
 
       <div className="form-section">
         <h4>Bailleur</h4>
@@ -64,7 +74,13 @@ export function SettingsForm({
             <input className="input" value={form.city} onChange={set("city")} />
           </Field>
           <Field label="Devise">
-            <input className="input" required value={form.currency} onChange={set("currency")} />
+            <input className="input" required list="currencies" value={form.currency} onChange={set("currency")} />
+            <datalist id="currencies">
+              <option value="EUR">Euro (€)</option>
+              <option value="CHF">Franc suisse</option>
+              <option value="XOF">Franc CFA (BCEAO)</option>
+              <option value="XAF">Franc CFA (BEAC)</option>
+            </datalist>
           </Field>
         </div>
       </div>
@@ -77,14 +93,14 @@ export function SettingsForm({
           </Field>
           <Field label="Loyer mensuel">
             <span className="input-affix">
-              <input className="input num" inputMode="numeric" required value={form.default_rent} onChange={set("default_rent")} />
-              <em>{form.currency}</em>
+              <input className="input num" inputMode="decimal" required value={form.default_rent} placeholder="650,00" onChange={set("default_rent")} />
+              <em>{currencySymbol(form.currency)}</em>
             </span>
           </Field>
           <Field label="Charges mensuelles">
             <span className="input-affix">
-              <input className="input num" inputMode="numeric" value={form.default_charges} onChange={set("default_charges")} />
-              <em>{form.currency}</em>
+              <input className="input num" inputMode="decimal" value={form.default_charges} onChange={set("default_charges")} />
+              <em>{currencySymbol(form.currency)}</em>
             </span>
           </Field>
         </div>
@@ -98,7 +114,7 @@ export function SettingsForm({
           </Field>
           <Field
             label="Prochain numéro"
-            hint={formatNumber(form, parse(form.next_receipt_number) || 1)}
+            hint={formatNumber(form, parseInteger(form.next_receipt_number) || 1)}
           >
             <input className="input num" inputMode="numeric" value={form.next_receipt_number} onChange={set("next_receipt_number")} />
           </Field>

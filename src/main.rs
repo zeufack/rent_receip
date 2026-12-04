@@ -8,6 +8,7 @@ use chrono::Local;
 use clap::Parser;
 use rent_receip::api::{self, AppState};
 use rent_receip::issue::{self, IssueRequest, Overrides};
+use rent_receip::money::{Cents, currency_symbol};
 use rent_receip::render::TypstRenderer;
 use rent_receip::settings::{self, Settings};
 use rent_receip::store::{Store, Tenant, TenantData};
@@ -168,6 +169,26 @@ fn write_pdf(out: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(out, bytes).with_context(|| format!("cannot write {}", out.display()))
 }
 
+/// `650,00 €`, or `350 000 FCFA`.
+fn money(amount: Cents, currency: &str) -> String {
+    format!("{} {}", amount.format(currency), currency_symbol(currency))
+}
+
+/// `650,00 €`, or `default (650,00 €)` when the tenant uses the settings.
+fn money_or_default(amount: Option<Cents>, fallback: Cents, currency: &str) -> String {
+    match amount {
+        Some(amount) => money(amount, currency),
+        None => format!("default ({})", money(fallback, currency)),
+    }
+}
+
+fn print_fields(fields: &[(&str, String)]) {
+    let width = fields.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+    for (key, value) in fields {
+        println!("{key:<width$}  {value}");
+    }
+}
+
 fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
     match command {
         TenantCommand::Add { alias, fields } => {
@@ -184,6 +205,7 @@ fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
             println!("Saved tenant `{}`", tenant.data.alias);
         }
         TenantCommand::List => {
+            let settings = require_settings(store)?;
             let tenants = store.tenants()?;
             if tenants.is_empty() {
                 println!("No tenants yet. Add one with `rent-receip tenant add <alias> --name …`.");
@@ -195,7 +217,7 @@ fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
                     [
                         t.data.alias.clone(),
                         display_name(&t.data),
-                        t.data.rent.map_or("default".into(), |r| r.to_string()),
+                        money_or_default(t.data.rent, settings.default_rent, &settings.currency),
                         t.data.period_start_day.to_string(),
                     ]
                 })
@@ -203,8 +225,32 @@ fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
             print_table(&["ALIAS", "NAME", "RENT", "START DAY"], &rows);
         }
         TenantCommand::Show { alias } => {
+            let settings = require_settings(store)?;
             let tenant = find_tenant(store, &alias)?;
-            print!("{}", toml::to_string_pretty(&tenant.data)?);
+            let t = &tenant.data;
+            let currency = &settings.currency;
+            print_fields(&[
+                ("alias", t.alias.clone()),
+                ("name", display_name(t)),
+                ("address", t.address.clone()),
+                (
+                    "property",
+                    t.property_address
+                        .clone()
+                        .unwrap_or_else(|| format!("default ({})", settings.property_address)),
+                ),
+                (
+                    "rent",
+                    money_or_default(t.rent, settings.default_rent, currency),
+                ),
+                (
+                    "charges",
+                    money_or_default(t.charges, settings.default_charges, currency),
+                ),
+                ("energy", money_or_default(t.energy, Cents::ZERO, currency)),
+                ("payment method", t.payment_method.clone()),
+                ("period start day", t.period_start_day.to_string()),
+            ]);
         }
         TenantCommand::Edit {
             alias,
@@ -287,7 +333,7 @@ fn history(store: &Store, alias: Option<&str>) -> Result<()> {
                 r.date.clone(),
                 r.period.clone(),
                 r.lessee_name.clone(),
-                format!("{} {}", r.total, r.currency),
+                money(r.total, &r.currency),
             ]
         })
         .collect();
@@ -312,7 +358,16 @@ fn show(store: &Store) -> Result<()> {
     println!("{}", settings::database_path()?.display());
     println!();
     match store.settings()? {
-        Some(settings) => print!("{}", toml::to_string_pretty(&settings)?),
+        Some(s) => print_fields(&[
+            ("lessor", s.lessor_name.clone()),
+            ("lessor address", s.lessor_address.clone()),
+            ("property", s.property_address.clone()),
+            ("city", s.city.clone()),
+            ("currency", s.currency.clone()),
+            ("default rent", money(s.default_rent, &s.currency)),
+            ("default charges", money(s.default_charges, &s.currency)),
+            ("next receipt", s.format_number(s.next_receipt_number)),
+        ]),
         None => println!("No settings yet — run `rent-receip init`."),
     }
     Ok(())

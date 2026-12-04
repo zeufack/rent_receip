@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+use crate::money::{Cents, currency_symbol, has_subunit};
+
 /// Everything that varies from one receipt to the next.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
@@ -18,10 +20,14 @@ pub struct Receipt {
     pub lessee_civility: String,
     pub property_address: String,
     pub city: String,
-    pub rent: u64,
-    pub charges: u64,
-    pub energy: u64,
-    pub total: u64,
+    #[serde(rename = "rent_cents")]
+    pub rent: Cents,
+    #[serde(rename = "charges_cents")]
+    pub charges: Cents,
+    #[serde(rename = "energy_cents")]
+    pub energy: Cents,
+    #[serde(rename = "total_cents")]
+    pub total: Cents,
     pub currency: String,
     pub payment_method: String,
     pub payment_date: String,
@@ -48,12 +54,12 @@ impl Receipt {
         );
         fields.insert("property_address", self.property_address.clone());
         fields.insert("city", self.city.clone());
-        fields.insert("rent", group_digits(self.rent));
-        fields.insert("charges", group_digits(self.charges));
-        fields.insert("energy", group_digits(self.energy));
-        fields.insert("total", group_digits(self.total));
+        fields.insert("rent", self.rent.format(&self.currency));
+        fields.insert("charges", self.charges.format(&self.currency));
+        fields.insert("energy", self.energy.format(&self.currency));
+        fields.insert("total", self.total.format(&self.currency));
         fields.insert("total_words", amount_in_words(self.total, &self.currency));
-        fields.insert("currency", currency_display(&self.currency, self.total));
+        fields.insert("currency", currency_symbol(&self.currency));
         fields.insert("payment_method", self.payment_method.clone());
         fields.insert("payment_date", self.payment_date.clone());
         fields
@@ -74,18 +80,6 @@ impl Receipt {
             .to_lowercase();
         format!("quittance-{period}-{lessee}.pdf")
     }
-}
-
-pub fn group_digits(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(' ');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 /// Accepts `YYYY-MM` and turns it into `Novembre 2026`.
@@ -159,30 +153,57 @@ fn parse_year_month(raw: &str) -> Option<(i32, u32)> {
     Some((year, month))
 }
 
-pub fn amount_in_words(amount: u64, currency: &str) -> String {
-    format!(
-        "{} {}",
-        number_to_words_fr(amount),
-        currency_words(currency, amount > 1)
-    )
-}
+/// `65050` cents in euros → `six cent cinquante euros et cinquante centimes`.
+pub fn amount_in_words(amount: Cents, currency: &str) -> String {
+    let units = amount.units();
+    let cents = if has_subunit(currency) {
+        amount.fraction()
+    } else {
+        0
+    };
+    let centimes = |n: u64| {
+        format!(
+            "{} centime{}",
+            number_to_words_fr(n),
+            if n > 1 { "s" } else { "" }
+        )
+    };
+    if units == 0 && cents > 0 {
+        return centimes(cents);
+    }
 
-fn currency_display(currency: &str, amount: u64) -> String {
-    match currency.to_lowercase().as_str() {
-        "euro" | "euros" => if amount > 1 { "euros" } else { "euro" }.to_string(),
-        "dollar" | "dollars" => if amount > 1 { "dollars" } else { "dollar" }.to_string(),
-        "livre" | "livres" => if amount > 1 { "livres" } else { "livre" }.to_string(),
-        _ => currency.to_string(),
+    let words = number_to_words_fr(units);
+    let name = currency_words(currency, units > 1);
+    // « un million d'euros », « deux milliards de francs CFA »
+    let joined = if words.ends_with("million")
+        || words.ends_with("millions")
+        || words.ends_with("milliard")
+        || words.ends_with("milliards")
+    {
+        if name.starts_with(['a', 'e', 'i', 'o', 'u', 'é']) {
+            format!("{words} d'{name}")
+        } else {
+            format!("{words} de {name}")
+        }
+    } else {
+        format!("{words} {name}")
+    };
+
+    if cents > 0 {
+        format!("{joined} et {}", centimes(cents))
+    } else {
+        joined
     }
 }
 
 fn currency_words(currency: &str, plural: bool) -> String {
-    let (singular, plural_form) = match currency.to_uppercase().as_str() {
+    let (singular, plural_form) = match currency.trim().to_uppercase().as_str() {
         "EUR" | "EURO" | "EUROS" | "€" => ("euro", "euros"),
-        "FCFA" | "XAF" | "XOF" => ("franc CFA", "francs CFA"),
+        "FCFA" | "XAF" | "XOF" | "CFA" => ("franc CFA", "francs CFA"),
         "USD" | "$" => ("dollar", "dollars"),
         "GBP" | "£" => ("livre sterling", "livres sterling"),
-        _ => return currency.to_lowercase(),
+        "CHF" => ("franc suisse", "francs suisses"),
+        _ => return currency.trim().to_lowercase(),
     };
     if plural { plural_form } else { singular }.to_string()
 }
@@ -376,20 +397,85 @@ mod tests {
         assert_eq!(period_bounds_from("Novembre 2026", 5), None);
     }
 
-    #[test]
-    fn groups_digits() {
-        assert_eq!(group_digits(350_000), "350 000");
-        assert_eq!(group_digits(1_000_000), "1 000 000");
+    fn eur(units: u64, cents: u64) -> Cents {
+        Cents(units * 100 + cents)
     }
 
     #[test]
     fn writes_amounts_with_correct_currency_plural() {
-        assert_eq!(amount_in_words(1, "EUR"), "un euro");
-        assert_eq!(amount_in_words(0, "euro"), "zéro euro");
-        assert_eq!(amount_in_words(550, "euro"), "cinq cent cinquante euros");
+        assert_eq!(amount_in_words(eur(1, 0), "EUR"), "un euro");
+        assert_eq!(amount_in_words(eur(0, 0), "EUR"), "zéro euro");
         assert_eq!(
-            amount_in_words(350_000, "FCFA"),
+            amount_in_words(eur(550, 0), "euro"),
+            "cinq cent cinquante euros"
+        );
+        assert_eq!(
+            amount_in_words(eur(350_000, 0), "FCFA"),
             "trois cent cinquante mille francs CFA"
+        );
+    }
+
+    #[test]
+    fn writes_cents_in_words() {
+        assert_eq!(
+            amount_in_words(eur(650, 50), "EUR"),
+            "six cent cinquante euros et cinquante centimes"
+        );
+        assert_eq!(amount_in_words(eur(1, 1), "EUR"), "un euro et un centime");
+        assert_eq!(amount_in_words(eur(0, 80), "EUR"), "quatre-vingts centimes");
+        // CFA francs have no subunit in use.
+        assert_eq!(
+            amount_in_words(eur(500, 50), "FCFA"),
+            "cinq cents francs CFA"
+        );
+    }
+
+    #[test]
+    fn uses_de_after_millions() {
+        assert_eq!(
+            amount_in_words(eur(1_000_000, 0), "EUR"),
+            "un million d'euros"
+        );
+        assert_eq!(
+            amount_in_words(eur(2_000_000, 0), "FCFA"),
+            "deux millions de francs CFA"
+        );
+        assert_eq!(
+            amount_in_words(eur(1_000_001, 0), "EUR"),
+            "un million un euros"
+        );
+    }
+
+    #[test]
+    fn formats_template_fields() {
+        let receipt = Receipt {
+            number: "Q-0001".into(),
+            date: String::new(),
+            period: "Novembre 2026".into(),
+            period_start: String::new(),
+            period_end: String::new(),
+            lessor_name: String::new(),
+            lessor_address: String::new(),
+            lessee_name: "Marie Dubois".into(),
+            lessee_address: String::new(),
+            lessee_civility: String::new(),
+            property_address: String::new(),
+            city: String::new(),
+            rent: eur(620, 0),
+            charges: eur(45, 30),
+            energy: Cents::ZERO,
+            total: eur(665, 30),
+            currency: "EUR".into(),
+            payment_method: String::new(),
+            payment_date: String::new(),
+        };
+        let fields = receipt.fields();
+        assert_eq!(fields["rent"], "620,00");
+        assert_eq!(fields["charges"], "45,30");
+        assert_eq!(fields["currency"], "€");
+        assert_eq!(
+            fields["total_words"],
+            "six cent soixante-cinq euros et trente centimes"
         );
     }
 }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Store;
 use crate::error::{conflict, invalid};
+use crate::money::Cents;
 
 /// Editable fields of a tenant profile.
 ///
@@ -19,12 +20,12 @@ pub struct TenantData {
     pub address: String,
     #[serde(default)]
     pub property_address: Option<String>,
-    #[serde(default)]
-    pub rent: Option<u64>,
-    #[serde(default)]
-    pub charges: Option<u64>,
-    #[serde(default)]
-    pub energy: Option<u64>,
+    #[serde(rename = "rent_cents", default)]
+    pub rent: Option<Cents>,
+    #[serde(rename = "charges_cents", default)]
+    pub charges: Option<Cents>,
+    #[serde(rename = "energy_cents", default)]
+    pub energy: Option<Cents>,
     #[serde(default)]
     pub payment_method: String,
     /// Day of the month the rental period starts (1–28).
@@ -68,8 +69,8 @@ impl TenantData {
     }
 }
 
-const COLUMNS: &str = "id, alias, name, civility, address, property_address, rent, charges, \
-                       energy, payment_method, period_start_day";
+const COLUMNS: &str = "id, alias, name, civility, address, property_address, rent_cents, \
+                       charges_cents, energy_cents, payment_method, period_start_day";
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Tenant> {
     Ok(Tenant {
@@ -135,8 +136,8 @@ impl Store {
     pub fn create_tenant(&self, data: &TenantData) -> Result<Tenant> {
         data.validate()?;
         let result = self.conn.execute(
-            "INSERT INTO tenants (alias, name, civility, address, property_address, rent,
-                                  charges, energy, payment_method, period_start_day)
+            "INSERT INTO tenants (alias, name, civility, address, property_address, rent_cents,
+                                  charges_cents, energy_cents, payment_method, period_start_day)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 data.alias,
@@ -170,7 +171,7 @@ impl Store {
         data.validate()?;
         let result = self.conn.execute(
             "UPDATE tenants SET alias = ?2, name = ?3, civility = ?4, address = ?5,
-                    property_address = ?6, rent = ?7, charges = ?8, energy = ?9,
+                    property_address = ?6, rent_cents = ?7, charges_cents = ?8, energy_cents = ?9,
                     payment_method = ?10, period_start_day = ?11,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
              WHERE id = ?1",
@@ -216,10 +217,10 @@ pub(crate) mod tests {
     pub(crate) fn marie() -> TenantData {
         TenantData {
             alias: "marie".into(),
-            name: "Marie Kamga".into(),
+            name: "Marie Dubois".into(),
             civility: "Madame".into(),
             address: "45 boulevard de la Liberté".into(),
-            rent: Some(300_000),
+            rent: Some(Cents(62_000)),
             period_start_day: 5,
             ..TenantData::default()
         }

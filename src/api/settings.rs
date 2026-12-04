@@ -3,6 +3,7 @@ use axum::extract::State;
 use serde::Deserialize;
 
 use super::{ApiError, Body, SharedState, blocking};
+use crate::money::Cents;
 use crate::settings::Settings;
 
 /// `PUT /api/settings` body. `next_receipt_number` is optional so a form
@@ -16,9 +17,9 @@ pub struct SettingsUpdate {
     pub property_address: String,
     #[serde(default)]
     pub city: String,
-    pub default_rent: u64,
+    pub default_rent_cents: Cents,
     #[serde(default)]
-    pub default_charges: u64,
+    pub default_charges_cents: Cents,
     pub currency: String,
     pub receipt_prefix: String,
     #[serde(default)]
@@ -45,8 +46,8 @@ pub async fn put(
             lessor_address: update.lessor_address,
             property_address: update.property_address,
             city: update.city,
-            default_rent: update.default_rent,
-            default_charges: update.default_charges,
+            default_rent: update.default_rent_cents,
+            default_charges: update.default_charges_cents,
             currency: update.currency,
             receipt_prefix: update.receipt_prefix,
             next_receipt_number: update.next_receipt_number.unwrap_or(current_next),

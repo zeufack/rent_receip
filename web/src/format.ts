@@ -57,16 +57,58 @@ export function lastMonths(last: string, count: number): string[] {
   return Array.from({ length: count }, (_, i) => shiftMonth(last, i - count + 1));
 }
 
-const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+/* --- Money: integer cents, mirroring src/money.rs -------------------- */
 
-/** `350000` → `350 000` (narrow no-break spaces). */
-export const amount = (value: number) => number.format(value);
+/** CFA francs have no subunit in use; everything else shows cents. */
+export function hasSubunit(currency: string): boolean {
+  return !["FCFA", "XAF", "XOF", "CFA"].includes(currency.trim().toUpperCase());
+}
 
-/** Compact figure for charts: `1,2 M`, `975 k`. */
-export function compact(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} M`;
-  if (value >= 10_000) return `${Math.round(value / 1000).toLocaleString("fr-FR")} k`;
-  return amount(value);
+/** `EUR` → `€`; unknown codes are shown as is. */
+export function currencySymbol(currency: string): string {
+  const code = currency.trim().toUpperCase();
+  if (["EUR", "EURO", "EUROS", "€"].includes(code)) return "€";
+  if (code === "USD" || code === "$") return "$";
+  if (code === "GBP" || code === "£") return "£";
+  return currency.trim();
+}
+
+const grouped = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+
+/** `65050` → `650,50` (or `650` for currencies without cents). */
+export function amount(cents: number, currency: string): string {
+  const units = grouped.format(Math.floor(cents / 100));
+  return hasSubunit(currency) ? `${units},${String(cents % 100).padStart(2, "0")}` : units;
+}
+
+/** `65050` → `650,50 €`. */
+export const money = (cents: number, currency: string) => `${amount(cents, currency)} ${currencySymbol(currency)}`;
+
+/** Compact figure for charts: `8,2 k`, `1,2 M` (from cents). */
+export function compact(cents: number): string {
+  const units = cents / 100;
+  if (units >= 1_000_000) return `${(units / 1_000_000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} M`;
+  if (units >= 10_000) return `${(units / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} k`;
+  return grouped.format(Math.round(units));
+}
+
+/**
+ * Parses `650`, `650,5`, `650.50` or `1 250,00` into cents.
+ * `undefined` for an empty field, `null` when invalid.
+ */
+export function parseCents(raw: string): number | null | undefined {
+  const clean = raw.replace(/[\s_\u00a0\u202f]/g, "");
+  if (clean === "") return undefined;
+  const match = /^(\d+)(?:[.,](\d{0,2}))?$/.exec(clean);
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/** Cents → editable text, e.g. `650,50`, without grouping spaces. */
+export function centsInput(cents: number | null | undefined): string {
+  if (cents === null || cents === undefined) return "";
+  return `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, "0")}`;
 }
 
 /** `<input type="date">` value → `dd/mm/yyyy`. */
@@ -95,12 +137,12 @@ export function displayName(t: { civility: string; name: string }): string {
   return `${t.civility} ${t.name}`.trim();
 }
 
-/** Monthly amount a tenant is expected to pay, with settings fallbacks. */
+/** Monthly cents a tenant is expected to pay, with settings fallbacks. */
 export function expectedTotal(tenant: Tenant, settings: Settings): number {
   return (
-    (tenant.rent ?? settings.default_rent) +
-    (tenant.charges ?? settings.default_charges) +
-    (tenant.energy ?? 0)
+    (tenant.rent_cents ?? settings.default_rent_cents) +
+    (tenant.charges_cents ?? settings.default_charges_cents) +
+    (tenant.energy_cents ?? 0)
   );
 }
 

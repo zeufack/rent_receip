@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import type { Settings, Tenant, TenantData } from "../api";
 import { Avatar, Card, Drawer, Field, Spinner, useToast } from "../components/ui";
 import { useDeleteTenant, useReceipts, useSaveTenant, useTenants } from "../data";
-import { amount, displayName, expectedTotal, periodRange } from "../format";
+import { amount, centsInput, currencySymbol, displayName, expectedTotal, parseCents, periodRange } from "../format";
 
 export function Tenants({ settings }: { settings: Settings }) {
   const [params, setParams] = useSearchParams();
@@ -53,7 +53,8 @@ export function Tenants({ settings }: { settings: Settings }) {
                   <div className="fact">
                     <span>Total mensuel</span>
                     <b className="num">
-                      {amount(expectedTotal(tenant, settings))} <span className="muted">{settings.currency}</span>
+                      {amount(expectedTotal(tenant, settings), settings.currency)}{" "}
+                      <span className="muted">{currencySymbol(settings.currency)}</span>
                     </b>
                   </div>
                   <div className="fact">
@@ -105,20 +106,15 @@ function toForm(t?: Tenant): FormState {
     civility: t?.civility ?? "",
     address: t?.address ?? "",
     property_address: t?.property_address ?? "",
-    rent: t?.rent?.toString() ?? "",
-    charges: t?.charges?.toString() ?? "",
-    energy: t?.energy?.toString() ?? "",
+    rent_cents: centsInput(t?.rent_cents),
+    charges_cents: centsInput(t?.charges_cents),
+    energy_cents: centsInput(t?.energy_cents),
     payment_method: t?.payment_method ?? "",
     period_start_day: t?.period_start_day ?? 1,
   };
 }
 
-const optionalAmount = (value: string) => {
-  const digits = value.replace(/[\s_  ]/g, "");
-  return digits === "" ? null : Number(digits);
-};
-
-/** `Marie Kamga` → `marie`. */
+/** `Marie Dubois` → `marie`. */
 const suggestAlias = (name: string) =>
   (name.trim().split(/\s+/)[0] ?? "")
     .normalize("NFD")
@@ -130,6 +126,7 @@ function TenantDrawer({ tenant, settings, onClose }: { tenant?: Tenant; settings
   const [form, setForm] = useState(() => toForm(tenant));
   const [aliasTouched, setAliasTouched] = useState(Boolean(tenant));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
   const save = useSaveTenant();
   const remove = useDeleteTenant();
   const toast = useToast();
@@ -143,12 +140,23 @@ function TenantDrawer({ tenant, settings, onClose }: { tenant?: Tenant; settings
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const amounts = {
+      rent_cents: parseCents(form.rent_cents),
+      charges_cents: parseCents(form.charges_cents),
+      energy_cents: parseCents(form.energy_cents),
+    };
+    if (Object.values(amounts).some((value) => value === null)) {
+      setInvalid("Montant invalide : utilisez par exemple 650 ou 650,50.");
+      return;
+    }
+    setInvalid(null);
     const data: TenantData = {
       ...form,
       property_address: form.property_address.trim() || null,
-      rent: optionalAmount(form.rent),
-      charges: optionalAmount(form.charges),
-      energy: optionalAmount(form.energy),
+      // Empty fields (undefined) fall back to the settings.
+      rent_cents: amounts.rent_cents ?? null,
+      charges_cents: amounts.charges_cents ?? null,
+      energy_cents: amounts.energy_cents ?? null,
     };
     save.mutate(
       { id: tenant?.id, data },
@@ -171,22 +179,22 @@ function TenantDrawer({ tenant, settings, onClose }: { tenant?: Tenant; settings
     });
   };
 
-  const amountField = (key: "rent" | "charges" | "energy", label: string, fallback: number) => (
+  const amountField = (key: "rent_cents" | "charges_cents" | "energy_cents", label: string, fallback: number) => (
     <Field label={label}>
       <span className="input-affix">
         <input
           className="input num"
-          inputMode="numeric"
+          inputMode="decimal"
           value={form[key]}
-          placeholder={amount(fallback)}
+          placeholder={amount(fallback, settings.currency)}
           onChange={(e) => set(key, e.target.value)}
         />
-        <em>{settings.currency}</em>
+        <em>{currencySymbol(settings.currency)}</em>
       </span>
     </Field>
   );
 
-  const error = save.error ?? remove.error;
+  const error = invalid ?? save.error?.message ?? remove.error?.message;
 
   return (
     <Drawer
@@ -215,7 +223,7 @@ function TenantDrawer({ tenant, settings, onClose }: { tenant?: Tenant; settings
       }
     >
       <form id="tenant-form" className="form" onSubmit={submit}>
-        {error && <div className="notice">{error.message}</div>}
+        {error && <div className="notice">{error}</div>}
 
         <div className="form-section">
           <h4>Identité</h4>
@@ -258,9 +266,9 @@ function TenantDrawer({ tenant, settings, onClose }: { tenant?: Tenant; settings
                 onChange={(e) => set("property_address", e.target.value)}
               />
             </Field>
-            {amountField("rent", "Loyer", settings.default_rent)}
-            {amountField("charges", "Charges", settings.default_charges)}
-            {amountField("energy", "Contribution énergie", 0)}
+            {amountField("rent_cents", "Loyer", settings.default_rent_cents)}
+            {amountField("charges_cents", "Charges", settings.default_charges_cents)}
+            {amountField("energy_cents", "Contribution énergie", 0)}
             <Field label="Début de période" hint={periodRange(form.period_start_day)}>
               <select
                 className="input"

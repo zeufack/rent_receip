@@ -60,9 +60,9 @@ rent-receip init
 Save your tenants once:
 
 ```bash
-rent-receip tenant add marie --name "Marie Kamga" --civility Madame \
-  --address "45 boulevard de la Liberté" --rent 300000 --start-day 5
-rent-receip tenant add paul --name "Paul Ngono"
+rent-receip tenant add marie --name "Marie Dubois" --civility Madame \
+  --address "8 place Bellecour, 69002 Lyon" --rent 720 --charges 45,30 --start-day 5
+rent-receip tenant add paul --name "Paul Martin"
 rent-receip tenant list
 ```
 
@@ -72,7 +72,7 @@ Then each month:
 rent-receip new --tenant marie --period 2026-11
 ```
 
-This writes `quittance-novembre-2026-marie-kamga.pdf` for the period
+This writes `quittance-novembre-2026-marie-dubois.pdf` for the period
 05/11/2026 – 04/12/2026 and records it as `Q-0001`. Running the same command
 again is refused, so a tenant cannot be billed twice for a period by accident
 (`--force` overrides this).
@@ -125,7 +125,7 @@ Useful `new` flags:
 | `--period`, `-p` | Billing period, e.g. `2026-11` or `Novembre 2026` |
 | `--lessee`, `--civility`, `--lessee-address` | Tenant details for an unsaved tenant (or to override a profile) |
 | `--save-tenant` | Save the `--lessee` details as a tenant |
-| `--rent`, `--charges`, `--energy` | Amounts in major currency units |
+| `--rent`, `--charges`, `--energy` | Amounts in euros: `650`, `650,50` or `650.50` |
 | `--property` | Override the rented property address |
 | `--period-start`, `--period-end` | Rental period bounds (`dd/mm/yyyy`) |
 | `--date`, `--payment-date` | Issue and payment dates (`dd/mm/yyyy`) |
@@ -190,6 +190,21 @@ Vite forwards `/api` to the Rust server. `npm run build` type-checks and writes
 the production bundle to `web/dist`, which `build.rs` embeds at the next
 `cargo build`. Fonts are bundled, so the interface makes
 no request outside your machine.
+
+## Amounts and currency
+
+Amounts are in euros by default and may have cents: `650`, `650,50` and
+`650.50` are all accepted. They are stored as whole cents, so totals are exact
+and never suffer from floating-point rounding. Receipts print them the French
+way, `1 250,50 €`, and in words, *mille deux cent cinquante euros et cinquante
+centimes*.
+
+Another currency can be set with `rent-receip init --force` or in the settings
+page (an ISO code such as `CHF`). CFA francs (`XOF`, `XAF`, `FCFA`) are written
+without cents.
+
+In the REST API, amounts are integers in cents, in fields ending with `_cents`
+(`"rent_cents": 65050` is 650,50 €).
 
 ## Data storage
 

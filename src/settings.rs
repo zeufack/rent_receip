@@ -7,6 +7,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::error::invalid;
+use crate::money::Cents;
 
 /// Environment variable that relocates every file the app reads or writes
 /// (database and legacy config). Mostly useful for tests and portable setups.
@@ -25,11 +26,11 @@ pub struct Settings {
     pub property_address: String,
     #[serde(default)]
     pub city: String,
-    /// Default monthly rent (historically stored as `default_amount`).
-    #[serde(alias = "default_amount")]
-    pub default_rent: u64,
-    #[serde(default)]
-    pub default_charges: u64,
+    #[serde(rename = "default_rent_cents")]
+    pub default_rent: Cents,
+    #[serde(rename = "default_charges_cents", default)]
+    pub default_charges: Cents,
+    /// ISO code such as `EUR`, or a free label such as `FCFA`.
     #[serde(default = "default_currency")]
     pub currency: String,
     #[serde(default = "default_prefix")]
@@ -39,6 +40,33 @@ pub struct Settings {
 }
 
 fn default_currency() -> String {
+    "EUR".to_string()
+}
+
+/// The pre-0.2 `config.toml`, with amounts in whole currency units.
+#[derive(Debug, Deserialize)]
+struct LegacyConfig {
+    lessor_name: String,
+    #[serde(default)]
+    lessor_address: String,
+    #[serde(default)]
+    property_address: String,
+    #[serde(default)]
+    city: String,
+    #[serde(alias = "default_amount")]
+    default_rent: u64,
+    #[serde(default)]
+    default_charges: u64,
+    /// 0.1 defaulted to FCFA.
+    #[serde(default = "legacy_currency")]
+    currency: String,
+    #[serde(default = "default_prefix")]
+    receipt_prefix: String,
+    #[serde(default = "default_next_number")]
+    next_receipt_number: u64,
+}
+
+fn legacy_currency() -> String {
     "FCFA".to_string()
 }
 
@@ -114,9 +142,23 @@ impl Settings {
                 return Err(err).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let settings = toml::from_str(&text)
+        let legacy: LegacyConfig = toml::from_str(&text)
             .with_context(|| format!("invalid config file at {}", path.display()))?;
-        Ok(Some(settings))
+        let cents = |units: u64| {
+            Cents::from_units(units)
+                .with_context(|| format!("amount too large in {}", path.display()))
+        };
+        Ok(Some(Settings {
+            lessor_name: legacy.lessor_name,
+            lessor_address: legacy.lessor_address,
+            property_address: legacy.property_address,
+            city: legacy.city,
+            default_rent: cents(legacy.default_rent)?,
+            default_charges: cents(legacy.default_charges)?,
+            currency: legacy.currency,
+            receipt_prefix: legacy.receipt_prefix,
+            next_receipt_number: legacy.next_receipt_number,
+        }))
     }
 
     /// Asks for every field on stdin. `current` pre-fills the answers, so
@@ -138,20 +180,23 @@ impl Settings {
             Some(current.map_or("", |s| &s.city)),
         )?;
 
+        let currency = prompt(
+            "Currency (EUR, or another code)",
+            Some(current.map_or("EUR", |s| &s.currency)),
+        )?;
         let rent_default = current.map(|s| s.default_rent.to_string());
         let default_rent = prompt_amount(
-            "Default monthly rent (in major currency units)",
+            "Default monthly rent",
             rent_default.as_deref(),
-            "350000",
+            "650 or 650,50",
         )?;
         let charges_default = current.map_or("0".to_string(), |s| s.default_charges.to_string());
         let default_charges = prompt_amount(
             "Default monthly charges (0 if none)",
             Some(&charges_default),
-            "15000",
+            "45,30",
         )?;
 
-        let currency = prompt("Currency", Some(current.map_or("FCFA", |s| &s.currency)))?;
         let receipt_prefix = prompt(
             "Receipt number prefix",
             Some(current.map_or("Q", |s| &s.receipt_prefix)),
@@ -204,19 +249,14 @@ fn prompt_required(label: &str, default: Option<&str>) -> Result<String> {
     }
 }
 
-fn prompt_amount(label: &str, default: Option<&str>, example: &str) -> Result<u64> {
+fn prompt_amount(label: &str, default: Option<&str>, example: &str) -> Result<Cents> {
     loop {
         let raw = prompt(label, default)?;
-        match parse_amount(&raw) {
+        match Cents::parse(&raw) {
             Some(value) => return Ok(value),
-            None => println!("Please enter a whole number, e.g. {example}."),
+            None => println!("Please enter an amount, e.g. {example}."),
         }
     }
-}
-
-/// Parses a whole amount, tolerating `350 000` and `350_000`.
-pub fn parse_amount(raw: &str) -> Option<u64> {
-    raw.replace([' ', '_', '\u{a0}'], "").parse().ok()
 }
 
 #[cfg(test)]
@@ -235,9 +275,13 @@ mod tests {
 
         let settings = Settings::from_legacy_file(&path).unwrap().unwrap();
         assert_eq!(settings.lessor_name, "Jean Dupont");
-        assert_eq!(settings.default_rent, 350_000);
+        assert_eq!(
+            settings.default_rent,
+            Cents(35_000_000),
+            "units become cents"
+        );
         assert_eq!(settings.next_receipt_number, 7);
-        assert_eq!(settings.currency, "FCFA");
+        assert_eq!(settings.currency, "FCFA", "0.1 defaulted to FCFA");
     }
 
     #[test]
@@ -248,12 +292,5 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-    }
-
-    #[test]
-    fn parses_amounts_with_separators() {
-        assert_eq!(parse_amount("350 000"), Some(350_000));
-        assert_eq!(parse_amount("350_000"), Some(350_000));
-        assert_eq!(parse_amount("abc"), None);
     }
 }

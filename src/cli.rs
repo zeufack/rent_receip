@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
-use rent_receip::settings::parse_amount;
+use rent_receip::money::Cents;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -99,13 +99,13 @@ pub struct TenantFields {
     pub property: Option<String>,
     /// Monthly rent, if different from the configured default.
     #[arg(long, value_parser = amount)]
-    pub rent: Option<u64>,
+    pub rent: Option<Cents>,
     /// Monthly charges, if different from the configured default.
     #[arg(long, value_parser = amount)]
-    pub charges: Option<u64>,
+    pub charges: Option<Cents>,
     /// Contribution to energy savings.
     #[arg(long, value_parser = amount)]
-    pub energy: Option<u64>,
+    pub energy: Option<Cents>,
     /// e.g. `Espèces` or `Virement`.
     #[arg(long)]
     pub payment_method: Option<String>,
@@ -135,15 +135,15 @@ pub struct NewArgs {
     /// Tenant civility, e.g. `Monsieur` or `Madame`.
     #[arg(long)]
     pub civility: Option<String>,
-    /// Rent (loyer) in major currency units.
+    /// Rent (loyer), e.g. `650` or `650,50`.
     #[arg(long, alias = "amount", value_parser = amount)]
-    pub rent: Option<u64>,
-    /// Provision for charges in major currency units.
+    pub rent: Option<Cents>,
+    /// Provision for charges, e.g. `45,30`.
     #[arg(long, value_parser = amount)]
-    pub charges: Option<u64>,
-    /// Contribution to energy savings in major currency units.
+    pub charges: Option<Cents>,
+    /// Contribution to energy savings.
     #[arg(long, value_parser = amount)]
-    pub energy: Option<u64>,
+    pub energy: Option<Cents>,
     /// Property address.
     #[arg(long)]
     pub property: Option<String>,
@@ -173,6 +173,7 @@ pub struct NewArgs {
     pub out: Option<PathBuf>,
 }
 
-fn amount(raw: &str) -> Result<u64, String> {
-    parse_amount(raw).ok_or_else(|| format!("`{raw}` is not a whole amount"))
+/// `650`, `650,50` or `650.50`.
+fn amount(raw: &str) -> Result<Cents, String> {
+    Cents::parse(raw).ok_or_else(|| format!("`{raw}` is not an amount like 650 or 650,50"))
 }

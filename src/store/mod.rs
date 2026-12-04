@@ -20,7 +20,10 @@ use crate::settings::Settings;
 pub use receipts::StoredReceipt;
 pub use tenants::{Tenant, TenantData};
 
-const MIGRATIONS: &[M<'static>] = &[M::up(include_str!("migrations/001_initial.sql"))];
+const MIGRATIONS: &[M<'static>] = &[
+    M::up(include_str!("migrations/001_initial.sql")),
+    M::up(include_str!("migrations/002_amounts_in_cents.sql")),
+];
 
 /// Handle to the application database.
 pub struct Store {
@@ -63,8 +66,8 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT lessor_name, lessor_address, property_address, city,
-                        default_rent, default_charges, currency, receipt_prefix,
-                        next_receipt_number
+                        default_rent_cents, default_charges_cents, currency,
+                        receipt_prefix, next_receipt_number
                  FROM settings WHERE id = 1",
                 [],
                 |row| {
@@ -98,16 +101,16 @@ impl Store {
         self.conn
             .execute(
                 "INSERT INTO settings (id, lessor_name, lessor_address, property_address, city,
-                                       default_rent, default_charges, currency, receipt_prefix,
-                                       next_receipt_number)
+                                       default_rent_cents, default_charges_cents, currency,
+                                       receipt_prefix, next_receipt_number)
                  VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (id) DO UPDATE SET
                     lessor_name = excluded.lessor_name,
                     lessor_address = excluded.lessor_address,
                     property_address = excluded.property_address,
                     city = excluded.city,
-                    default_rent = excluded.default_rent,
-                    default_charges = excluded.default_charges,
+                    default_rent_cents = excluded.default_rent_cents,
+                    default_charges_cents = excluded.default_charges_cents,
                     currency = excluded.currency,
                     receipt_prefix = excluded.receipt_prefix,
                     next_receipt_number = excluded.next_receipt_number",
@@ -131,16 +134,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::money::Cents;
 
     pub(crate) fn sample_settings() -> Settings {
         Settings {
             lessor_name: "Jean Dupont".into(),
             lessor_address: "12 rue des Palmiers".into(),
             property_address: "Appartement 3".into(),
-            city: "Douala".into(),
-            default_rent: 350_000,
-            default_charges: 25_000,
-            currency: "FCFA".into(),
+            city: "Lyon".into(),
+            default_rent: Cents(65_000),
+            default_charges: Cents(4_530),
+            currency: "EUR".into(),
             receipt_prefix: "Q".into(),
             next_receipt_number: 1,
         }
@@ -163,6 +167,37 @@ mod tests {
         settings.city = "Yaoundé".into();
         store.save_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap().unwrap().city, "Yaoundé");
+    }
+
+    #[test]
+    fn migration_2_converts_whole_units_to_cents() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Migrations::from_slice(&MIGRATIONS[..1])
+            .to_latest(&mut conn)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO settings (id, lessor_name, default_rent, default_charges)
+                 VALUES (1, 'Jean Dupont', 650, 45);
+             INSERT INTO tenants (alias, name, rent) VALUES ('marie', 'Marie Dubois', 620);
+             INSERT INTO receipts (number, tenant_id, issue_date, period, period_start,
+                                   period_end, lessor_name, lessor_address, lessee_name,
+                                   lessee_address, lessee_civility, property_address, city,
+                                   rent, charges, energy, total, currency, payment_method,
+                                   payment_date, pdf)
+                 VALUES ('Q-0001', 1, '', 'Novembre 2026', '', '', '', '', 'Marie Dubois',
+                         '', '', '', '', 620, 45, 0, 665, 'EUR', '', '', x'00');",
+        )
+        .unwrap();
+
+        let store = Store::init(conn).unwrap();
+        let settings = store.settings().unwrap().unwrap();
+        assert_eq!(settings.default_rent, Cents(65_000));
+        assert_eq!(settings.default_charges, Cents(4_500));
+        let tenant = store.tenant_by_alias("marie").unwrap().unwrap();
+        assert_eq!(tenant.data.rent, Some(Cents(62_000)));
+        assert_eq!(tenant.data.charges, None, "NULL stays NULL");
+        let receipt = store.receipt_by_number("Q-0001").unwrap().unwrap();
+        assert_eq!(receipt.receipt.total, Cents(66_500));
     }
 
     #[test]

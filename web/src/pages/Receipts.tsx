@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { pdfUrl, type Receipt } from "../api";
 import { Card, Drawer, Empty } from "../components/ui";
 import { useReceipts, useTenants } from "../data";
-import { amount } from "../format";
+import { money } from "../format";
 import { ReceiptRow } from "./Dashboard";
 
 export function Receipts() {
@@ -26,7 +26,7 @@ export function Receipts() {
   };
 
   const shown = filter ? receipts.filter((r) => String(r.tenant_id) === filter) : receipts;
-  const total = shown.reduce((sum, r) => sum + r.total, 0);
+  const total = shown.reduce((sum, r) => sum + r.total_cents, 0);
   const currency = receipts[0]?.currency ?? "";
   const withReceipts = tenants.filter((t) => receipts.some((r) => r.tenant_id === t.id));
 
@@ -40,7 +40,7 @@ export function Receipts() {
             {shown.length > 0 && (
               <>
                 {" · "}
-                <span className="num">{amount(total)}</span> {currency}
+                <span className="num">{money(total, currency)}</span>
               </>
             )}
           </p>
@@ -111,7 +111,7 @@ function ReceiptDrawer({ receipt, onClose }: { receipt: Receipt; onClose: () => 
           <span className="left muted" style={{ fontSize: 13 }}>
             {`${receipt.lessee_civility} ${receipt.lessee_name}`.trim()} ·{" "}
             <b className="num" style={{ color: "var(--text)" }}>
-              {amount(receipt.total)} {receipt.currency}
+              {money(receipt.total_cents, receipt.currency)}
             </b>
           </span>
           <a className="btn well" href={url} target="_blank" rel="noreferrer">

@@ -5,12 +5,17 @@ import { useNavigate, useSearchParams } from "react-router";
 import { api, type IssueRequest, type Settings } from "../api";
 import { Card, Field, Figure, Spinner, useToast } from "../components/ui";
 import { useIssue, useReceipts, useTenants } from "../data";
-import { amount, formatNumber, monthKey, periodLabel, shiftMonth, toFrenchDate, todayIso } from "../format";
-
-const digits = (value: string) => {
-  const clean = value.replace(/[\s_  ]/g, "");
-  return clean === "" ? undefined : Number(clean);
-};
+import {
+  amount,
+  currencySymbol,
+  formatNumber,
+  monthKey,
+  parseCents,
+  periodLabel,
+  shiftMonth,
+  toFrenchDate,
+  todayIso,
+} from "../format";
 
 export function NewReceipt({ settings }: { settings: Settings }) {
   const [params] = useSearchParams();
@@ -41,8 +46,16 @@ export function NewReceipt({ settings }: { settings: Settings }) {
   const tenant = tenants.find((t) => String(t.id) === tenantId);
   const method = paymentMethod ?? tenant?.payment_method ?? "";
 
+  const parsed = {
+    rent: parseCents(rent),
+    charges: parseCents(charges),
+    energy: parseCents(energy),
+  };
+  const invalidAmount = Object.values(parsed).some((value) => value === null);
+
   const request = useMemo<IssueRequest | null>(() => {
     if (!/^\d{4}-\d{2}$/.test(month)) return null;
+    if (invalidAmount) return null;
     if (!adHoc && !tenant) return null;
     if (adHoc && !other.lessee.trim()) return null;
     return {
@@ -52,21 +65,22 @@ export function NewReceipt({ settings }: { settings: Settings }) {
       lessee: adHoc ? other.lessee.trim() : undefined,
       civility: adHoc ? other.civility || undefined : undefined,
       lessee_address: adHoc ? other.address || undefined : undefined,
-      rent: digits(rent),
-      charges: digits(charges),
-      energy: digits(energy),
+      rent_cents: parsed.rent ?? undefined,
+      charges_cents: parsed.charges ?? undefined,
+      energy_cents: parsed.energy ?? undefined,
       date: toFrenchDate(issueDate) || undefined,
       payment_date: toFrenchDate(paymentDate) || undefined,
       payment_method: method || undefined,
     };
-  }, [adHoc, tenant, month, number, other, rent, charges, energy, issueDate, paymentDate, method]);
+    // `parsed` is derived from rent/charges/energy, listed below.
+  }, [adHoc, tenant, month, number, other, rent, charges, energy, invalidAmount, issueDate, paymentDate, method]);
 
   const preview = usePreview(request);
 
   const resolved = {
-    rent: digits(rent) ?? tenant?.rent ?? settings.default_rent,
-    charges: digits(charges) ?? tenant?.charges ?? settings.default_charges,
-    energy: digits(energy) ?? tenant?.energy ?? 0,
+    rent: parsed.rent ?? tenant?.rent_cents ?? settings.default_rent_cents,
+    charges: parsed.charges ?? tenant?.charges_cents ?? settings.default_charges_cents,
+    energy: parsed.energy ?? tenant?.energy_cents ?? 0,
   };
   const total = resolved.rent + resolved.charges + resolved.energy;
 
@@ -196,9 +210,9 @@ export function NewReceipt({ settings }: { settings: Settings }) {
                 Ajuster pour cette quittance <CaretDownIcon size={14} />
               </summary>
               <div className="fields">
-                <AmountField label="Loyer" value={rent} onChange={setRent} fallback={tenant?.rent ?? settings.default_rent} currency={settings.currency} />
-                <AmountField label="Charges" value={charges} onChange={setCharges} fallback={tenant?.charges ?? settings.default_charges} currency={settings.currency} />
-                <AmountField label="Contribution énergie" value={energy} onChange={setEnergy} fallback={tenant?.energy ?? 0} currency={settings.currency} />
+                <AmountField label="Loyer" value={rent} onChange={setRent} fallback={tenant?.rent_cents ?? settings.default_rent_cents} currency={settings.currency} />
+                <AmountField label="Charges" value={charges} onChange={setCharges} fallback={tenant?.charges_cents ?? settings.default_charges_cents} currency={settings.currency} />
+                <AmountField label="Contribution énergie" value={energy} onChange={setEnergy} fallback={tenant?.energy_cents ?? 0} currency={settings.currency} />
                 <Field label="Numéro" hint="Vide : numérotation automatique">
                   <input
                     className="input mono"
@@ -212,7 +226,7 @@ export function NewReceipt({ settings }: { settings: Settings }) {
 
             <div className="total-line">
               <span className="muted">Total {label.toLowerCase()}</span>
-              <Figure size="sm" value={amount(total)} unit={settings.currency} />
+              <Figure size="sm" value={amount(total, settings.currency)} unit={currencySymbol(settings.currency)} />
             </div>
 
             {duplicate && (
@@ -223,6 +237,7 @@ export function NewReceipt({ settings }: { settings: Settings }) {
                 </span>
               </div>
             )}
+            {invalidAmount && <div className="notice">Montant invalide : utilisez par exemple 650 ou 650,50.</div>}
             {issue.error && !duplicate && <div className="notice">{issue.error.message}</div>}
 
             <div className="form-actions">
@@ -289,12 +304,12 @@ function AmountField({
       <span className="input-affix">
         <input
           className="input num"
-          inputMode="numeric"
+          inputMode="decimal"
           value={value}
-          placeholder={amount(fallback)}
+          placeholder={amount(fallback, currency)}
           onChange={(e) => onChange(e.target.value)}
         />
-        <em>{currency}</em>
+        <em>{currencySymbol(currency)}</em>
       </span>
     </Field>
   );

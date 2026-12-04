@@ -37,7 +37,7 @@ export function monthStatus(
     lines,
     issued: lines.length - missing.length,
     missing,
-    collected: ofMonth.reduce((sum, r) => sum + r.total, 0),
+    collected: ofMonth.reduce((sum, r) => sum + r.total_cents, 0),
     expected: lines.reduce((sum, line) => sum + line.expected, 0),
   };
 }

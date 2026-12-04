@@ -35,7 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Receipt numbers are allocated in a transaction, so concurrent runs can no
   longer produce duplicate numbers and failed renders do not consume one.
 - The database uses WAL mode so the CLI and the server can work concurrently.
-- Amount flags accept digit separators, e.g. `--rent "350 000"`.
+- Amounts are in euros by default and support cents (`--rent 650,50`). They
+  are stored as integer cents (migration converts existing data) and written
+  in words with centimes. CFA francs remain supported, without cents.
+- Amount flags accept digit separators, e.g. `--rent "1 250,50"`.
 
 ## [0.1.0] - 2026-11-11
 

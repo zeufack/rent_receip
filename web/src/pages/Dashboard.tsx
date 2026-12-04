@@ -18,6 +18,8 @@ import { useIssue, useReceipts, useTenants } from "../data";
 import {
   amount,
   compact,
+  currencySymbol,
+  money,
   formatNumber,
   initials,
   lastMonths,
@@ -131,7 +133,7 @@ function MonthCard({
     <Card className="area-month">
       <CardHead icon={<CoinsIcon size={18} />} title="Encaissé ce mois" />
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-        <Figure size="lg" value={amount(status.collected)} unit={settings.currency} />
+        <Figure size="lg" value={amount(status.collected, settings.currency)} unit={currencySymbol(settings.currency)} />
         {change !== null && change !== 0 && (
           <span className={`badge ${change < 0 ? "soft" : ""}`}>
             {change > 0 ? "+" : ""}
@@ -140,7 +142,7 @@ function MonthCard({
         )}
       </div>
       <p className="muted" style={{ margin: "8px 0 0", fontSize: 12.5 }}>
-        sur <span className="num">{amount(status.expected)}</span> {settings.currency} attendus
+        sur <span className="num">{money(status.expected, settings.currency)}</span> attendus
       </p>
 
       <div className="lines">
@@ -184,8 +186,8 @@ function TenantLine({
     <div>
       <div className="line-top">
         <Figure
-          value={<span style={{ color: line.receipt ? undefined : "var(--faint)" }}>{amount(line.receipt?.total ?? line.expected)}</span>}
-          unit={currency}
+          value={<span style={{ color: line.receipt ? undefined : "var(--faint)" }}>{amount(line.receipt?.total_cents ?? line.expected, currency)}</span>}
+          unit={currencySymbol(currency)}
         />
         <span className="who-small">
           {line.receipt ? (
@@ -279,7 +281,7 @@ function TrendCard({ month, receipts, currency }: { month: string; receipts: Rec
   const totals = new Map<string, number>();
   for (const r of receipts) {
     const key = periodKey(r.period);
-    if (key) totals.set(key, (totals.get(key) ?? 0) + r.total);
+    if (key) totals.set(key, (totals.get(key) ?? 0) + r.total_cents);
   }
   const values = months.map((key) => totals.get(key) ?? 0);
   const max = Math.max(1, ...values);
@@ -293,14 +295,14 @@ function TrendCard({ month, receipts, currency }: { month: string; receipts: Rec
         <div className="key">
           <i />
           <div>
-            <Figure size="sm" value={compact(sum)} unit={currency} />
+            <Figure size="sm" value={compact(sum)} unit={currencySymbol(currency)} />
             <span>Total encaissé</span>
           </div>
         </div>
         <div className="key">
           <i className="lav" />
           <div>
-            <Figure size="sm" value={compact(active ? Math.round(sum / active) : 0)} unit={currency} />
+            <Figure size="sm" value={compact(active ? Math.round(sum / active) : 0)} unit={currencySymbol(currency)} />
             <span>Moyenne par mois actif</span>
           </div>
         </div>
@@ -314,7 +316,7 @@ function TrendCard({ month, receipts, currency }: { month: string; receipts: Rec
               <div
                 className={`bar ${on ? "on" : ""} ${value === 0 ? "empty" : ""}`}
                 style={{ height: `${Math.max(6, (value / max) * 100)}%` }}
-                title={`${periodLabel(key)} : ${amount(value)} ${currency}`}
+                title={`${periodLabel(key)} : ${money(value, currency)}`}
               >
                 {on && value > 0 && <span className="tip">{compact(value)}</span>}
               </div>
@@ -361,7 +363,7 @@ export function ReceiptRow({ receipt, onOpen }: { receipt: Receipt; onOpen: () =
       <span className="muted ellipsis">{receipt.period}</span>
       <span className="muted num hide-sm">{receipt.date}</span>
       <span className="amount num">
-        {amount(receipt.total)} <span className="muted">{receipt.currency}</span>
+        {amount(receipt.total_cents, receipt.currency)} <span className="muted">{currencySymbol(receipt.currency)}</span>
       </span>
     </button>
   );

@@ -45,8 +45,7 @@ fn fails(home: &Path, args: &[&str]) -> String {
 /// A home with settings answered through `init`'s prompts.
 fn initialized_home() -> TempDir {
     let home = tempfile::tempdir().unwrap();
-    let answers =
-        "Jean Dupont\n12 rue des Palmiers\nImmeuble Les Palmiers\nDouala\n350000\n25000\nFCFA\nQ\n";
+    let answers = "Jean Dupont\n12 rue des Lilas, 69003 Lyon\n12 rue des Lilas, 69003 Lyon\nLyon\nEUR\n650\n45,30\nQ\n";
     let output = run(home.path(), &["init"], answers);
     assert!(
         output.status.success(),
@@ -68,23 +67,23 @@ fn tenant_lifecycle_and_receipts() {
             "add",
             "marie",
             "--name",
-            "Marie Kamga",
+            "Marie Dubois",
             "--civility",
             "Madame",
             "--rent",
-            "300 000",
+            "620,50",
             "--start-day",
             "5",
         ],
     );
     let list = ok(home, &["tenant", "list"]);
     assert!(
-        list.contains("marie") && list.contains("Madame Marie Kamga") && list.contains("300000")
+        list.contains("marie") && list.contains("Madame Marie Dubois") && list.contains("620,50 €")
     );
 
     let issued = ok(home, &["new", "--tenant", "marie", "--period", "2026-11"]);
     assert!(issued.contains("Q-0001"), "{issued}");
-    let pdf = home.join("quittance-novembre-2026-marie-kamga.pdf");
+    let pdf = home.join("quittance-novembre-2026-marie-dubois.pdf");
     assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
 
     // Same tenant and period again is refused unless forced.
@@ -112,14 +111,14 @@ fn tenant_lifecycle_and_receipts() {
         &[
             "new",
             "--lessee",
-            "Paul Ngono",
+            "Paul Martin",
             "--save-tenant",
             "paul",
             "-p",
             "2026-11",
         ],
     );
-    assert!(ok(home, &["tenant", "show", "paul"]).contains("Paul Ngono"));
+    assert!(ok(home, &["tenant", "show", "paul"]).contains("Paul Martin"));
 
     let history = ok(home, &["history"]);
     assert!(history.contains("Q-0003") && history.contains("Q-0001"));
@@ -133,11 +132,9 @@ fn tenant_lifecycle_and_receipts() {
 
     ok(
         home,
-        &[
-            "tenant", "edit", "marie", "--rename", "mk", "--rent", "320000",
-        ],
+        &["tenant", "edit", "marie", "--rename", "mk", "--rent", "640"],
     );
-    assert!(ok(home, &["tenant", "show", "mk"]).contains("320000"));
+    assert!(ok(home, &["tenant", "show", "mk"]).contains("640,00 €"));
 
     ok(home, &["tenant", "remove", "mk"]);
     assert!(fails(home, &["tenant", "show", "mk"]).contains("no tenant"));
@@ -171,14 +168,14 @@ fn imports_a_legacy_config_file_once() {
     let output = run(home.path(), &["show"], "");
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Imported settings"));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("next_receipt_number = 42"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Q-0042"));
 
     let again = run(home.path(), &["show"], "");
     assert!(!String::from_utf8_lossy(&again.stderr).contains("Imported"));
 
     let issued = ok(
         home.path(),
-        &["new", "--lessee", "Paul Ngono", "-p", "2026-11"],
+        &["new", "--lessee", "Paul Martin", "-p", "2026-11"],
     );
     assert!(issued.contains("Q-0042"), "{issued}");
 }
