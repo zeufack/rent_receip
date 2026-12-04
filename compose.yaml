@@ -1,0 +1,39 @@
+# Run the production image:
+#
+#   docker compose up -d     # then open http://localhost:8080
+#   docker compose stop      # when you are done
+#
+# Pin a version with RENT_RECEIP_VERSION=0.2.0 docker compose up -d
+# (default: the latest image built by ./scripts/docker-build.sh).
+services:
+  rent-receip:
+    image: rent-receip:${RENT_RECEIP_VERSION:-latest}
+    # Built locally by ./scripts/docker-build.sh, never pulled from a registry.
+    # "No such image" means: run that script first.
+    pull_policy: never
+    container_name: rent-receip
+    # Your data stays in a normal folder on this machine, owned by you, so
+    # backups are plain files. Change it with RENT_RECEIP_DATA=/some/dir.
+    # Create it once first: mkdir -p ~/.local/share/rent-receip-docker
+    volumes:
+      - type: bind
+        source: ${RENT_RECEIP_DATA:-${HOME}/.local/share/rent-receip-docker}
+        target: /data
+        bind:
+          create_host_path: false
+          # Label the folder for container access on SELinux hosts (Fedora).
+          selinux: z
+    # SQLite may need scratch space; the rest of the filesystem is read-only.
+    tmpfs:
+      - /tmp
+    user: "${RENT_RECEIP_UID:-1000}:${RENT_RECEIP_GID:-1000}"
+    # Loopback only: the API has no authentication.
+    ports:
+      - "127.0.0.1:${RENT_RECEIP_PORT:-8080}:8080"
+    environment:
+      TZ: Europe/Paris
+    # Started on demand, not with the machine.
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

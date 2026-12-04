@@ -56,6 +56,11 @@ pub enum Command {
         /// Port to listen on.
         #[arg(long, short, default_value_t = 8080)]
         port: u16,
+        /// Address to listen on. Keep the loopback default unless the
+        /// process runs in a container whose port is published on
+        /// 127.0.0.1 only: the API has no authentication.
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: std::net::IpAddr,
         /// Open the interface in the default browser.
         #[arg(long)]
         open: bool,

@@ -50,6 +50,55 @@ are complete, and the web address shows how to add the interface.
 > The Cargo package is named `rent_receip` (underscores) while the installed
 > binary is `rent-receip` (hyphens).
 
+## Docker
+
+The production image bundles the web interface and the API in one small
+container (no shell inside, runs as an unprivileged user). Each build is tagged
+with the version from `Cargo.toml`.
+
+```bash
+./scripts/docker-build.sh                    # → rent-receip:0.2.0 and :latest
+mkdir -p ~/.local/share/rent-receip-docker   # once: where your data lives
+docker compose up -d                         # → http://localhost:8080
+docker compose stop                          # when you are done
+```
+
+Your data is a normal folder on your machine,
+`~/.local/share/rent-receip-docker` (change it with `RENT_RECEIP_DATA`), owned
+by your user. Deleting or replacing the container never touches it.
+
+**Updating:** pull the code, bump the version, build, restart. The new
+container backs up the database before migrating it, into the same folder's
+`backups/`.
+
+```bash
+git pull
+./scripts/docker-build.sh
+docker compose up -d          # recreates the container on the new image
+```
+
+**Going back** to a previous image, if a new version misbehaves:
+
+```bash
+docker image ls rent-receip                  # the versions you have built
+RENT_RECEIP_VERSION=0.2.0 docker compose up -d
+```
+
+If the newer version already migrated the database, the older one refuses it;
+restore the copy from `backups/pre-migration-…` taken during that upgrade (see
+[Backups and restore](#backups-and-restore)).
+
+**The CLI** works inside the container too:
+
+```bash
+docker compose exec rent-receip rent-receip backup
+docker compose exec rent-receip rent-receip history
+```
+
+The port is published on `127.0.0.1` only, since the API has no
+authentication. Other options: `RENT_RECEIP_PORT` (default 8080) and
+`RENT_RECEIP_UID` / `RENT_RECEIP_GID` (default 1000, the usual first user).
+
 ## Quick start
 
 Run the setup once. It stores your lessor details and defaults:
@@ -113,7 +162,7 @@ rent-receip new \
 | `history [--tenant <alias>]` | List issued receipts |
 | `reprint <number> [-o <path>]` | Write an issued receipt's PDF again |
 | `show` | Print the database path and settings |
-| `serve [--port 8080] [--open]` | Run the web interface and REST API |
+| `serve [--port 8080] [--bind 127.0.0.1] [--open]` | Run the web interface and REST API |
 
 Run any command with `--help` for every flag. Values are resolved in this order:
 **command-line flag → tenant profile → settings default**.

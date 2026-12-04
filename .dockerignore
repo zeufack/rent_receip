@@ -1,0 +1,15 @@
+# Build outputs and local state: rebuilt inside the image or not needed.
+target
+web/node_modules
+web/dist
+.dev-data
+.git
+.github
+.cargo
+
+# Personal documents and generated receipts.
+quittance*.pdf
+modele_*.doc
+*.db
+*.db-wal
+*.db-shm

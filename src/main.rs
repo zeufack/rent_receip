@@ -56,7 +56,7 @@ fn run() -> Result<()> {
         Command::Reprint { number, out } => reprint(&store, &number, out),
         Command::Show => show(&store),
         Command::Backup { out } => backup(&store, out),
-        Command::Serve { port, open } => serve(store, port, open),
+        Command::Serve { port, bind, open } => serve(store, bind, port, open),
     }
 }
 
@@ -64,10 +64,16 @@ fn today() -> String {
     Local::now().format("%d/%m/%Y").to_string()
 }
 
-fn serve(store: Store, port: u16, open: bool) -> Result<()> {
+fn serve(store: Store, bind: std::net::IpAddr, port: u16, open: bool) -> Result<()> {
+    if !bind.is_loopback() {
+        eprintln!(
+            "warning: listening on {bind}, not just this machine. The API has no \
+             authentication; only do this inside a container whose port is \
+             published on 127.0.0.1."
+        );
+    }
     let state = AppState::new(store, TypstRenderer::new());
-    // Loopback only: the API has no authentication.
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let addr = std::net::SocketAddr::from((bind, port));
     tokio::runtime::Runtime::new()
         .context("cannot start the async runtime")?
         .block_on(api::serve(state, addr, open))

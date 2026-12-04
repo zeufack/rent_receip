@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/install.sh`: builds the interface, runs the tests, backs up and
   installs.
 - Migration rules in `src/store/migrations/README.md`.
+- Docker image (`Dockerfile`, `compose.yaml`, `scripts/docker-build.sh`):
+  distroless, non-root, read-only, versioned tags, data in a host folder.
+- `serve --bind` to choose the listening address (default `127.0.0.1`), with
+  a warning for non-loopback addresses.
 
 ### Changed
 
