@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `serve` command: a local REST API (axum) for settings, tenants and receipts,
   including PDF download and preview. Listens on 127.0.0.1 only and checks the
   `Host` header.
+- React web interface in `web/` (French): dashboard of the month, tenants,
+  receipt history with inline PDFs, issuing with a live preview, settings and a
+  first-run setup.
 
 ### Changed
 

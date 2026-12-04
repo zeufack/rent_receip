@@ -163,6 +163,21 @@ The API has no authentication, so it only listens on the loopback interface
 and rejects requests whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`
 (protection against DNS rebinding from web pages).
 
+## Web interface
+
+A React interface lives in `web/` (Vite + TypeScript). It is in French and talks
+only to the local API. During development, run the API and the UI side by
+side:
+
+```bash
+cargo run -- serve          # API on 127.0.0.1:8080
+cd web && npm install && npm run dev   # UI on http://localhost:5173
+```
+
+Vite forwards `/api` to the Rust server. `npm run build` type-checks and writes
+the production bundle to `web/dist`. Fonts are bundled, so the interface makes
+no request outside your machine.
+
 ## Data storage
 
 Settings, tenants and issued receipts (including their PDFs) are kept in a
@@ -184,6 +199,7 @@ counter. The file is no longer used afterwards; change settings with
 - `src/store/` is the SQLite layer (settings, tenants, receipts), with schema
   migrations in `src/store/migrations/`.
 - `src/api/` is the axum REST API.
+- `web/` is the React interface.
 - `src/issue.rs` merges settings, a tenant profile and per-run overrides into a
   receipt.
 - `src/receipt.rs` holds the data model, French amount-to-words conversion and
