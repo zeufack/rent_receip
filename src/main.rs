@@ -11,9 +11,32 @@ use rent_receip::issue::{self, IssueRequest, Overrides};
 use rent_receip::money::{Cents, currency_symbol};
 use rent_receip::render::TypstRenderer;
 use rent_receip::settings::{self, Settings};
-use rent_receip::store::{Store, Tenant, TenantData};
+use rent_receip::store::{self, Store, Tenant, TenantData};
 
 use cli::{Cli, Command, NewArgs, TenantCommand, TenantFields};
+
+/// `println!` that ends the program quietly when stdout is closed, e.g. in
+/// `rent-receip show | head -1`, instead of panicking on a broken pipe.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        emit(format_args!($($arg)*))
+    };
+}
+
+fn emit(args: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    if let Err(err) = stdout
+        .write_fmt(args)
+        .and_then(|()| stdout.write_all(b"\n"))
+    {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("error: cannot write output: {err}");
+        std::process::exit(1);
+    }
+}
 
 fn main() {
     if let Err(err) = run() {
@@ -32,6 +55,7 @@ fn run() -> Result<()> {
         Command::History { tenant } => history(&store, tenant.as_deref()),
         Command::Reprint { number, out } => reprint(&store, &number, out),
         Command::Show => show(&store),
+        Command::Backup { out } => backup(&store, out),
         Command::Serve { port, open } => serve(store, port, open),
     }
 }
@@ -53,6 +77,15 @@ fn serve(store: Store, port: u16, open: bool) -> Result<()> {
 fn open_store() -> Result<Store> {
     let path = settings::database_path()?;
     let store = Store::open(&path)?;
+    if let Some(upgrade) = store.upgrade() {
+        eprintln!(
+            "Upgraded the database from schema v{} to v{}. \
+             The previous version was saved to {}",
+            upgrade.from,
+            upgrade.to,
+            upgrade.backup.display()
+        );
+    }
     if store.settings()?.is_none() {
         let legacy = settings::legacy_config_path()?;
         if let Some(imported) = Settings::from_legacy_file(&legacy)? {
@@ -87,7 +120,7 @@ fn init(store: &Store, force: bool) -> Result<()> {
     }
     let settings = Settings::prompt(current.as_ref())?;
     store.save_settings(&settings)?;
-    println!(
+    out!(
         "\nSaved settings to {}",
         settings::database_path()?.display()
     );
@@ -131,7 +164,7 @@ fn new_receipt(store: &mut Store, args: NewArgs) -> Result<()> {
             period_start_day: 1,
         };
         let created = store.create_tenant(&data)?;
-        println!("Saved tenant `{}`", created.data.alias);
+        out!("Saved tenant `{}`", created.data.alias);
         tenant = Some(created);
     }
 
@@ -155,7 +188,7 @@ fn new_receipt(store: &mut Store, args: NewArgs) -> Result<()> {
         format!("{number} was recorded; run `rent-receip reprint {number}` to try again")
     })?;
 
-    println!("Issued {number} → {}", out.display());
+    out!("Issued {number} → {}", out.display());
     Ok(())
 }
 
@@ -185,7 +218,7 @@ fn money_or_default(amount: Option<Cents>, fallback: Cents, currency: &str) -> S
 fn print_fields(fields: &[(&str, String)]) {
     let width = fields.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
     for (key, value) in fields {
-        println!("{key:<width$}  {value}");
+        out!("{key:<width$}  {value}");
     }
 }
 
@@ -202,13 +235,13 @@ fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
             }
             apply_fields(&mut data, fields);
             let tenant = store.create_tenant(&data)?;
-            println!("Saved tenant `{}`", tenant.data.alias);
+            out!("Saved tenant `{}`", tenant.data.alias);
         }
         TenantCommand::List => {
             let settings = require_settings(store)?;
             let tenants = store.tenants()?;
             if tenants.is_empty() {
-                println!("No tenants yet. Add one with `rent-receip tenant add <alias> --name …`.");
+                out!("No tenants yet. Add one with `rent-receip tenant add <alias> --name …`.");
                 return Ok(());
             }
             let rows: Vec<[String; 4]> = tenants
@@ -264,12 +297,12 @@ fn tenant(store: &Store, command: TenantCommand) -> Result<()> {
             }
             apply_fields(&mut data, fields);
             store.update_tenant(tenant.id, &data)?;
-            println!("Updated tenant `{}`", data.alias);
+            out!("Updated tenant `{}`", data.alias);
         }
         TenantCommand::Remove { alias } => {
             let tenant = find_tenant(store, &alias)?;
             store.delete_tenant(tenant.id)?;
-            println!(
+            out!(
                 "Removed tenant `{}` (issued receipts are kept)",
                 tenant.data.alias
             );
@@ -321,7 +354,7 @@ fn history(store: &Store, alias: Option<&str>) -> Result<()> {
         .map(|t| t.id);
     let receipts = store.receipts(tenant_id)?;
     if receipts.is_empty() {
-        println!("No receipts issued yet.");
+        out!("No receipts issued yet.");
         return Ok(());
     }
     let rows: Vec<[String; 5]> = receipts
@@ -350,13 +383,28 @@ fn reprint(store: &Store, number: &str, out: Option<PathBuf>) -> Result<()> {
         .context("the receipt PDF is missing")?;
     let out = out.unwrap_or_else(|| PathBuf::from(stored.receipt.default_file_name()));
     write_pdf(&out, &pdf)?;
-    println!("Wrote {}", out.display());
+    out!("Wrote {}", out.display());
+    Ok(())
+}
+
+fn backup(store: &Store, out: Option<PathBuf>) -> Result<()> {
+    let database = settings::database_path()?;
+    let dest = out.unwrap_or_else(|| store::backup::manual_backup_path(&database));
+    store.backup_to(&dest)?;
+    out!("Saved a backup to {}", dest.display());
     Ok(())
 }
 
 fn show(store: &Store) -> Result<()> {
-    println!("{}", settings::database_path()?.display());
-    println!();
+    let database = settings::database_path()?;
+    // First line stays the bare path, for scripts.
+    out!("{}", database.display());
+    out!(
+        "schema v{} · backups in {}",
+        store::SCHEMA_VERSION,
+        store::backup::backup_dir(&database).display()
+    );
+    out!("");
     match store.settings()? {
         Some(s) => print_fields(&[
             ("lessor", s.lessor_name.clone()),
@@ -368,7 +416,7 @@ fn show(store: &Store) -> Result<()> {
             ("default charges", money(s.default_charges, &s.currency)),
             ("next receipt", s.format_number(s.next_receipt_number)),
         ]),
-        None => println!("No settings yet — run `rent-receip init`."),
+        None => out!("No settings yet — run `rent-receip init`."),
     }
     Ok(())
 }
@@ -386,7 +434,7 @@ fn print_table<const N: usize>(headers: &[&str; N], rows: &[[String; N]]) {
             .zip(widths)
             .map(|(cell, width)| format!("{cell:<width$}"))
             .collect();
-        println!("{}", padded.join("  ").trim_end());
+        out!("{}", padded.join("  ").trim_end());
     };
     line(headers.to_vec());
     for row in rows {

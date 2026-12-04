@@ -44,6 +44,13 @@ pub enum Command {
     },
     /// Print the database location and current settings.
     Show,
+    /// Save a consistent copy of the database (safe while `serve` runs).
+    Backup {
+        /// Destination file. Defaults to `backups/data-<date>.db` next to
+        /// the database.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
     /// Run the web interface and REST API (listens on 127.0.0.1 only).
     Serve {
         /// Port to listen on.

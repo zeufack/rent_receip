@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Automatic backup of the database before applying schema migrations
+  (`backups/pre-migration-…`, last 10 kept), and a notice when it happens.
+- `backup` command for a consistent copy, safe while `serve` runs.
+- `scripts/install.sh`: builds the interface, runs the tests, backs up and
+  installs.
+- Migration rules in `src/store/migrations/README.md`.
+
+### Changed
+
+- A database upgraded by a newer version is refused with a clear message
+  instead of a generic migration error.
+- `cargo run` / `cargo test` use `.dev-data/`, keeping development away from
+  the installed app's data.
+- `show` prints the schema version and the backups folder.
+
+### Fixed
+
+- Piping output into a command that stops reading early (e.g.
+  `rent-receip history | head`) no longer panics with "Broken pipe".
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

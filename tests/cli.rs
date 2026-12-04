@@ -187,3 +187,30 @@ fn commands_need_settings_first() {
     assert!(err.contains("rent-receip init"), "{err}");
     assert!(fails(home.path(), &["init"]).contains("end of input"));
 }
+
+#[test]
+fn backup_writes_a_usable_copy() {
+    let home = initialized_home();
+    let home = home.path();
+    ok(home, &["tenant", "add", "marie", "--name", "Marie Dubois"]);
+
+    let out = ok(home, &["backup"]);
+    assert!(out.contains("backups"), "{out}");
+    let copies: Vec<_> = fs::read_dir(home.join("backups"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(copies.len(), 1);
+
+    // The copy opens as a normal data directory.
+    let restored = tempfile::tempdir().unwrap();
+    fs::copy(&copies[0], restored.path().join("data.db")).unwrap();
+    assert!(ok(restored.path(), &["tenant", "list"]).contains("Marie Dubois"));
+
+    let explicit = home.join("elsewhere/copy.db");
+    ok(home, &["backup", "-o", explicit.to_str().unwrap()]);
+    assert!(explicit.exists());
+    assert!(fails(home, &["backup", "-o", explicit.to_str().unwrap()]).contains("already exists"));
+
+    assert!(ok(home, &["show"]).contains("schema v2"));
+}

@@ -1,0 +1,5 @@
+# Development data stays in the checkout, away from the real database.
+# Applies to `cargo run` and `cargo test`, never to the installed binary
+# (`cargo install` / scripts/install.sh), which uses the default location.
+[env]
+RENT_RECEIP_HOME = { value = ".dev-data", relative = true }

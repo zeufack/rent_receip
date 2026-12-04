@@ -35,12 +35,13 @@ cargo build --release
 ./target/release/rent-receip --help
 ```
 
-Or install it into `~/.cargo/bin`:
+For everyday use, install it into `~/.cargo/bin` with the install script. It
+builds the interface, runs the tests, backs up your data and installs the
+binary:
 
 ```bash
-(cd web && npm ci && npm run build)
-cargo install --path .
-rent-receip --help
+./scripts/install.sh
+rent-receip serve --open
 ```
 
 Without the `web/dist` build the binary still works: the CLI and the REST API
@@ -210,11 +211,42 @@ In the REST API, amounts are integers in cents, in fields ending with `_cents`
 
 Settings, tenants and issued receipts (including their PDFs) are kept in a
 single SQLite file. `rent-receip show` prints its path, typically
-`~/.local/share/rent-receip/data.db` on Linux. Back this file up to keep your
-receipt history.
+`~/.local/share/rent-receip/data.db` on Linux. It lives outside the checkout,
+so rebuilding or reinstalling never touches it.
 
 Set `RENT_RECEIP_HOME=/some/dir` to keep the database (and look for a legacy
 config) in another directory instead.
+
+### Updating
+
+```bash
+git pull
+./scripts/install.sh
+```
+
+Your data carries over. When the new version first opens the database it
+applies any pending schema migrations, after saving the previous version to
+`backups/pre-migration-vN-to-vM-<date>.db` next to the database (the last 10
+are kept). The install script also takes a backup with the old version before
+replacing it. An older binary refuses to open a database that a newer one has
+already upgraded, rather than misreading it.
+
+### Backups and restore
+
+```bash
+rent-receip backup                 # → backups/data-<date>.db (kept forever)
+rent-receip backup -o ~/Documents/quittances.db
+```
+
+A backup is a complete, consistent copy, safe to take while `serve` runs. Copy
+it to another disk or cloud folder now and then. To restore, stop `serve`, then
+replace the database with the copy:
+
+```bash
+db="$(rent-receip show | head -1)"
+mv "$db" "$db.broken" && rm -f "$db-wal" "$db-shm"
+cp ~/.local/share/rent-receip/backups/data-2026-12-04_193000.db "$db"
+```
 
 **Upgrading from 0.1:** the first run reads your existing
 `~/.config/rent-receip/config.toml` into the database, including the receipt
@@ -244,6 +276,11 @@ template is embedded, the binary stays self-contained.
 
 ## Development
 
+`cargo run` and `cargo test` use a separate database in `.dev-data/` (set in
+`.cargo/config.toml`), so development never touches the data of the installed
+app. Schema changes follow the rules in
+[`src/store/migrations/README.md`](src/store/migrations/README.md).
+
 ```bash
 cargo fmt
 cargo clippy --all-targets -- -D warnings
@@ -255,7 +292,7 @@ cargo test
 
 ```bash
 cargo uninstall rent_receip
-rm -rf ~/.local/share/rent-receip   # optional: remove tenants and receipt history
+rm -rf ~/.local/share/rent-receip   # optional: remove tenants, receipts and backups
 rm -rf ~/.config/rent-receip        # optional: remove a pre-0.2 config file
 ```
 

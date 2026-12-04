@@ -6,3 +6,6 @@
 
 # OS / editor noise
 .DS_Store
+
+# Development database (see .cargo/config.toml)
+/.dev-data

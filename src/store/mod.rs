@@ -1,22 +1,25 @@
 //! SQLite persistence for settings, tenants and issued receipts.
 //!
-//! All SQL lives in this module so the CLI and the (upcoming) REST API share
-//! one implementation. Schema changes are applied as ordered migrations when
-//! the database is opened.
+//! All SQL lives in this module so the CLI and the REST API share one
+//! implementation. Schema changes are applied as ordered migrations when the
+//! database is opened, after an automatic backup of the previous version.
+//! See `migrations/README.md` for the rules.
 
+pub mod backup;
 mod receipts;
 mod tenants;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use rusqlite_migration::{M, Migrations};
+use rusqlite_migration::{M, Migrations, SchemaVersion};
 
 use crate::error::conflict;
 use crate::settings::Settings;
 
+pub use backup::Upgrade;
 pub use receipts::StoredReceipt;
 pub use tenants::{Tenant, TenantData};
 
@@ -25,9 +28,13 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("migrations/002_amounts_in_cents.sql")),
 ];
 
+/// Schema version this build creates and understands.
+pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
+
 /// Handle to the application database.
 pub struct Store {
     conn: Connection,
+    upgrade: Option<Upgrade>,
 }
 
 impl Store {
@@ -43,23 +50,85 @@ impl Store {
             .with_context(|| format!("cannot open database at {}", path.display()))?;
         // WAL lets the CLI read while the server writes, and vice versa.
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
-        Self::init(conn)
+        Self::init(conn, Some(path))
     }
 
     /// Opens a throwaway database, used by tests.
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(mut conn: Connection) -> Result<Self> {
+    /// Applies pending migrations. For a file database that already has
+    /// data, the previous version is first copied to `backups/`.
+    fn init(conn: Connection, path: Option<&Path>) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         // Wait instead of failing immediately if another process (e.g. the
         // CLI while the server runs) holds the write lock.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Migrations::from_slice(MIGRATIONS)
-            .to_latest(&mut conn)
+
+        let migrations = Migrations::from_slice(MIGRATIONS);
+        let current = migrations
+            .current_version(&conn)
+            .context("cannot read the database schema version")?;
+        let from = match current {
+            SchemaVersion::NoneSet => 0,
+            SchemaVersion::Inside(version) => version.get(),
+            SchemaVersion::Outside(version) => {
+                let hint = path
+                    .map(|p| {
+                        format!(
+                            ", or restore a backup from {}",
+                            backup::backup_dir(p).display()
+                        )
+                    })
+                    .unwrap_or_default();
+                return Err(conflict(format!(
+                    "this database uses schema v{version}, created by a newer rent-receip; \
+                     this version ({}) only knows up to v{SCHEMA_VERSION}. \
+                     Install the newer version{hint}",
+                    env!("CARGO_PKG_VERSION"),
+                )));
+            }
+        };
+
+        let mut store = Self {
+            conn,
+            upgrade: None,
+        };
+        // A brand-new database (v0) has nothing to protect.
+        if let Some(path) = path
+            && from > 0
+            && from < SCHEMA_VERSION
+        {
+            let copy = backup::automatic_backup_path(path, from, SCHEMA_VERSION);
+            store
+                .backup_to(&copy)
+                .context("refusing to migrate without a backup")?;
+            backup::prune_automatic(&backup::backup_dir(path))?;
+            store.upgrade = Some(Upgrade {
+                from,
+                to: SCHEMA_VERSION,
+                backup: copy,
+            });
+        }
+
+        migrations
+            .to_latest(&mut store.conn)
             .context("cannot migrate the database schema")?;
-        Ok(Self { conn })
+        Ok(store)
+    }
+
+    /// Set when opening this database applied migrations.
+    pub fn upgrade(&self) -> Option<&Upgrade> {
+        self.upgrade.as_ref()
+    }
+
+    /// Where the database file is, `None` in memory.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
     }
 
     pub fn settings(&self) -> Result<Option<Settings>> {
@@ -189,7 +258,7 @@ mod tests {
         )
         .unwrap();
 
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         let settings = store.settings().unwrap().unwrap();
         assert_eq!(settings.default_rent, Cents(65_000));
         assert_eq!(settings.default_charges, Cents(4_500));
@@ -198,6 +267,113 @@ mod tests {
         assert_eq!(tenant.data.charges, None, "NULL stays NULL");
         let receipt = store.receipt_by_number("Q-0001").unwrap().unwrap();
         assert_eq!(receipt.receipt.total, Cents(66_500));
+    }
+
+    /// A file database at schema v1 holding one settings row.
+    fn v1_file(dir: &Path) -> PathBuf {
+        let path = dir.join("data.db");
+        let mut conn = Connection::open(&path).unwrap();
+        Migrations::from_slice(&MIGRATIONS[..1])
+            .to_latest(&mut conn)
+            .unwrap();
+        conn.execute(
+            "INSERT INTO settings (id, lessor_name, default_rent) VALUES (1, 'Jean Dupont', 650)",
+            [],
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn upgrading_backs_up_the_previous_version_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = v1_file(dir.path());
+
+        let store = Store::open(&path).unwrap();
+        let upgrade = store.upgrade().expect("migrations ran").clone();
+        assert_eq!((upgrade.from, upgrade.to), (1, SCHEMA_VERSION));
+        assert!(upgrade.backup.starts_with(dir.path().join("backups")));
+        assert_eq!(
+            store.settings().unwrap().unwrap().default_rent,
+            Cents(65_000)
+        );
+
+        // The copy is the untouched v1 database.
+        let copy = Connection::open(&upgrade.backup).unwrap();
+        let version: i64 = copy
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 1);
+        let rent: i64 = copy
+            .query_row("SELECT default_rent FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rent, 650);
+
+        // Reopening an up-to-date database does nothing.
+        drop(store);
+        assert!(Store::open(&path).unwrap().upgrade().is_none());
+    }
+
+    #[test]
+    fn new_databases_are_not_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data.db")).unwrap();
+        assert!(store.upgrade().is_none());
+        assert!(!dir.path().join("backups").exists());
+    }
+
+    #[test]
+    fn refuses_a_database_from_a_newer_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.db");
+        Store::open(&path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+
+        let err = Store::open(&path).err().expect("must refuse");
+        let message = format!("{err:#}");
+        assert!(message.contains("schema v99"), "{message}");
+        assert!(message.contains("newer rent-receip"), "{message}");
+        assert!(message.contains("backups"), "{message}");
+    }
+
+    #[test]
+    fn manual_backups_refuse_to_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data.db")).unwrap();
+        store.save_settings(&sample_settings()).unwrap();
+
+        let dest = dir.path().join("copies/one.db");
+        store.backup_to(&dest).unwrap();
+        let copy = Store::open(&dest).unwrap();
+        assert_eq!(copy.settings().unwrap(), Some(sample_settings()));
+        assert!(store.backup_to(&dest).is_err());
+    }
+
+    #[test]
+    fn keeps_only_the_latest_automatic_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..backup::KEEP_AUTOMATIC + 3 {
+            let name = format!("pre-migration-v1-to-v2-{i:02}.db");
+            fs::write(dir.path().join(name), b"x").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fs::write(dir.path().join("data-manual.db"), b"x").unwrap();
+
+        backup::prune_automatic(dir.path()).unwrap();
+        let mut left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), backup::KEEP_AUTOMATIC + 1);
+        assert!(left.contains(&"data-manual.db".to_string()), "manual kept");
+        assert!(
+            !left.contains(&"pre-migration-v1-to-v2-00.db".to_string()),
+            "oldest gone"
+        );
     }
 
     #[test]
